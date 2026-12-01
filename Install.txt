@@ -2,9 +2,9 @@ Do not open QuotaBar.xcodeproj.
 
 Right-click "Start QuotaBar.command" → Open.
 First run may ask to install Command Line Tools (not Xcode).
-Then the menu bar shows connected services, Google quota (or GO —), disks, and RAM.
+Then the menu bar shows connected services, Google quota (or GO —), disks, RAM, and CPU.
 
 G shared Grok / Cursor / Bot weekly pool · O Codex · AC / AT / AF Claude
-GO Google / Antigravity Gemini Models used % · D fullest internal disk · E external disks · M RAM
-Panel header must say v1.8.27 (build 40). See README for GO semantics and unavailable behavior.
-Local upgrade review: use QuotaBarTests/build-candidate.sh only. Do not install or launch the candidate.
+GO Google / Antigravity Gemini Models used % · D fullest internal disk · E external disks · M RAM · CPU utilization
+Panel header shows v1.8.29 (build 41). See README for GO and CPU details.
+For the local CPU review, use the separate compile-only candidate.
