@@ -115,8 +115,8 @@ let groups = Snapshot.barGroups(lanes: [
     ),
 ])
 let title = Snapshot.title(from: groups)
-check(title == "G 21 · O 15 · AC 19  AT 82  AF 94 · D 70 · E 40 · M —", "bar title \(title)")
-check(groups.count == 6, "groups \(groups.count)")
+check(title == "G 21 · O 15 · AC 19  AT 82  AF 94 · D 70 · E 40 · M — · CPU —", "bar title \(title)")
+check(groups.count == 7, "groups \(groups.count)")
 check(groups[2].map(\.tone) == [.ok, .ok, .warn], "bar tones \(groups[2].map(\.tone))")
 check(!title.contains("Chat"), "grok details stayed off the bar")
 check(!title.contains("C 40"), "cursor stayed off the bar")
@@ -134,7 +134,7 @@ let noFable = parse("""
 """)
 check(noFable?.details.map(\.mark) == ["AC", "AT"], "missing fable marks \(noFable?.details.map(\.mark) ?? [])")
 check(noFable?.details.contains { $0.mark == "AF" } == false, "AF hidden when seven_day_fable is null")
-check(Snapshot.title(from: Snapshot.barGroups(lanes: [noFable].compactMap { $0 }, disks: [])) == "AC 19  AT 82 · M —", "bar without AF")
+check(Snapshot.title(from: Snapshot.barGroups(lanes: [noFable].compactMap { $0 }, disks: [])) == "AC 19  AT 82 · M — · CPU —", "bar without AF")
 
 let absentKey = parse("""
 {
@@ -172,7 +172,7 @@ let opusNotFable = parse("""
 """)
 check(opusNotFable?.details.map(\.mark) == ["AC", "AT", nil, nil], "opus and sonnet are not AF \(opusNotFable?.details.map(\.mark) ?? [])")
 check(opusNotFable?.details.map(\.label) == ["Current session", "This week", "Sonnet this week", "Opus this week"], "named model order")
-check(Snapshot.title(from: Snapshot.barGroups(lanes: [opusNotFable].compactMap { $0 }, disks: [])) == "AC 19  AT 82 · M —", "opus stays off the bar")
+check(Snapshot.title(from: Snapshot.barGroups(lanes: [opusNotFable].compactMap { $0 }, disks: [])) == "AC 19  AT 82 · M — · CPU —", "opus stays off the bar")
 
 let limits = parse("""
 {
@@ -225,12 +225,12 @@ let opusOnly = parse("""
 """)
 check(opusOnly?.details.map(\.mark) == [nil], "opus-only has no AF mark")
 check(opusOnly?.details.first?.label == "Opus this week", "opus label")
-check(Snapshot.title(from: Snapshot.barGroups(lanes: [opusOnly].compactMap { $0 }, disks: [])) == "A 94 · M —", "opus-only stays a single A figure")
+check(Snapshot.title(from: Snapshot.barGroups(lanes: [opusOnly].compactMap { $0 }, disks: [])) == "A 94 · M — · CPU —", "opus-only stays a single A figure")
 
 let broken = Lane.error(.claude, message: "Claude Desktop usage had no session or week window")
-check(Snapshot.title(from: Snapshot.barGroups(lanes: [broken], disks: [])) == "A — · M —", "error lane stays A —")
-check(Snapshot.title(from: Snapshot.barGroups(lanes: [Lane.error(.grok, message: "billing HTTP 401")], disks: [])) == "G — · M —", "grok error stays on the bar")
-check(Snapshot.title(from: Snapshot.barGroups(lanes: [Lane.used(.cursor, percent: 40, sub: "month"), Lane.used(.bot, percent: 9, sub: "week")], disks: [])) == "M —", "cursor and bot alone stay off the bar")
+check(Snapshot.title(from: Snapshot.barGroups(lanes: [broken], disks: [])) == "A — · M — · CPU —", "error lane stays A —")
+check(Snapshot.title(from: Snapshot.barGroups(lanes: [Lane.error(.grok, message: "billing HTTP 401")], disks: [])) == "G — · M — · CPU —", "grok error stays on the bar")
+check(Snapshot.title(from: Snapshot.barGroups(lanes: [Lane.used(.cursor, percent: 40, sub: "month"), Lane.used(.bot, percent: 9, sub: "week")], disks: [])) == "M — · CPU —", "cursor and bot alone stay off the bar")
 
 check(parse("{}") == nil, "empty object")
 check(parse("{\"five_hour\": \"nope\", \"seven_day\": [], \"seven_day_fable\": {\"utilization\": null}, \"limits\": {\"kind\": \"session\"}, \"models\": \"fable\"}") == nil, "malformed types")
@@ -280,9 +280,10 @@ let fableTwice = parse("""
 }
 """)
 check(fableTwice?.details.filter { $0.mark == "AF" }.count == 1, "differently named Fable sources collapse to one AF \(fableTwice?.details.map(\.label) ?? [])")
-check(Snapshot.title(from: Snapshot.barGroups(lanes: [fableTwice].compactMap { $0 }, disks: [])) == "AC 19  AT 82  AF 94 · M —", "bar has a single AF")
+check(Snapshot.title(from: Snapshot.barGroups(lanes: [fableTwice].compactMap { $0 }, disks: [])) == "AC 19  AT 82  AF 94 · M — · CPU —", "bar has a single AF")
 
 runMemoryChecks()
+runCpuChecks()
 runPanelFitChecks()
 runGoogleChecks()
 
@@ -317,16 +318,61 @@ func runMemoryChecks() {
     check(MemoryUsage(usedBytes: 101, totalBytes: 100).shownPct == 100, "RAM percentage clamps to 100")
     check(MemoryUsage(usedBytes: 0, totalBytes: 0).usedPct == 0, "zero denominator is safe")
     let ramOnly = Snapshot.barGroups(lanes: [], disks: [], memory: memory)
-    check(ramOnly == [[Snapshot.BarToken(text: "M 63%", tone: .ok)]], "RAM appears without linked accounts or disks")
-    check(Snapshot.title(from: Snapshot.barGroups(lanes: [], disks: [])) == "M —", "failed RAM sample is unknown, not zero")
-    check(Snapshot.vacant.barTitle(disks: [], memory: memory) == "M 63%", "snapshot forwards RAM to the status title")
+    check(ramOnly == [[.init(text: "M 63%", tone: .ok)], [.init(text: "CPU —", tone: .empty)]],
+          "RAM and CPU slots appear without linked accounts or disks")
+    check(Snapshot.title(from: Snapshot.barGroups(lanes: [], disks: [])) == "M — · CPU —", "failed RAM sample is unknown, not zero")
+    check(Snapshot.vacant.barTitle(disks: [], memory: memory) == "M 63% · CPU —", "snapshot forwards RAM to the status title")
     let disk = DiskVolume(
         id: "ram-test", name: "System", path: "/", kind: .internalDrive,
         totalBytes: 100, freeBytes: 30, usedPct: 70, readBps: 0, writeBps: 0,
         isReadOnly: false, isRoot: true, justChanged: nil, suggestedIgnore: false, ignoreHint: nil
     )
     let combined = Snapshot.barGroups(lanes: [.used(.grok, percent: 21, sub: "week")], disks: [disk], memory: memory)
-    check(Snapshot.title(from: combined) == "G 21 · D 70 · M 63%", "RAM preserves provider and disk token order")
+    check(Snapshot.title(from: combined) == "G 21 · D 70 · M 63% · CPU —", "RAM preserves provider and disk token order")
+}
+
+func runCpuChecks() {
+    let levels: [(kind: CpuTopology.Kind, physical: Int, logical: Int)] = [
+        (.performance, 2, 2), (.efficiency, 2, 2),
+    ]
+    let hybrid = CpuTopology.grouped(levels: levels, markers: ["E", "P", "E", "P"])
+    check(hybrid?.countLabel == "P 2 · E 2", "CPU displays P-cores before E-cores on P/E Macs")
+    check(hybrid?.groups.map(\.indices) == [[1, 3], [0, 2]], "CPU maps interleaved Mach slots to P/E groups")
+    check(CpuTopology.grouped(levels: levels, markers: ["E", "P", "E", "M"]) == nil,
+          "CPU refuses per-core grouping with an unknown marker")
+    check(CpuTopology.grouped(levels: levels, markers: ["E", "E", "E", "P"]) == nil,
+          "CPU refuses a registry layout that disagrees with runtime counts")
+
+    let studio = CpuTopology.grouped(
+        levels: [(.superCore, 2, 2), (.performance, 4, 4)],
+        markers: ["M", "M", "P", "M", "M", "P"]
+    )
+    check(studio?.countLabel == "S 2 · P 4" && studio?.groups.map(\.indices) == [[2, 5], [0, 1, 3, 4]],
+          "CPU resolves the M5 Super and Performance groups across both dies")
+    let single = CpuTopology.singleGroup(logical: 12, physical: 6)
+    check(single.countLabel == "6 cores · 12 logical" && single.groups.map(\.kind) == [.all],
+          "CPU presents Intel SMT in one group and distinguishes physical and logical counts")
+    check(CpuTopology.singleGroup(logical: 8, physical: nil).countLabel == "8 logical CPUs",
+          "CPU uses the known logical count when the physical count is unavailable")
+
+    let cpu = CpuUsage(topology: hybrid ?? CpuTopology(), totalPercent: 23, corePercentages: [nil, 30, 2, 36], tone: .ok)
+    check(cpu.barLabel == "CPU 23%" && cpu.summary == "CPU 23% · P 2 · E 2", "CPU total and counts share the compact format")
+    check(cpu.averageLine == "P avg 33% · E avg 2%", "copy averages omit unavailable core readings")
+    let missing = CpuUsage(topology: cpu.topology)
+    check(missing.barLabel == "CPU —" && missing.summary == "CPU Unavailable · P 2 · E 2"
+          && missing.averageLine == nil && missing.corePercent(at: 1) == nil,
+          "first or failed CPU interval retains topology and reports unavailable usage")
+    check(CpuUsage(totalPercent: 0).barLabel == "CPU 0%", "a measured zero CPU remains distinct from unavailable")
+    let memory = MemoryUsage(usedBytes: 63, totalBytes: 100)
+    check(Snapshot.vacant.barTitle(disks: [], memory: memory, cpu: cpu) == "M 63% · CPU 23%",
+          "CPU appends after RAM")
+    for (current, previous, expected) in [
+        (99.0, nil, Tone.ok), (99, 89.9, .ok), (90, 90, .warn),
+        (96, 95.9, .warn), (96, 96, .crit), (89.9, 100, .ok),
+    ] {
+        check(CpuUsage.tone(current: current, previous: previous) == expected,
+              "CPU color after \(String(describing: previous)) and \(current)")
+    }
 }
 
 func runPanelFitChecks() {

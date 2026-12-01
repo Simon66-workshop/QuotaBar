@@ -15,6 +15,7 @@ final class UsageStore: ObservableObject {
     @Published var copiedNote: String = ""
     @Published var disks: [DiskVolume] = []
     @Published var memory: MemoryUsage?
+    @Published private(set) var cpu = CpuUsage()
     @Published var hiddenDisks: [DiskVolume] = []
     @Published var ignoredIDs: Set<String>
     @Published var expandedDiskID: String?
@@ -28,6 +29,8 @@ final class UsageStore: ObservableObject {
 
     private var timer: AnyCancellable?
     private var diskTimer: AnyCancellable?
+    private var cpuTimer: AnyCancellable?
+    private var cpuMonitor = CpuMonitor()
     private var lastAlert: [LaneKey: Int] = [:]
     private var lastDiskAlert: [String: Int] = [:]
     private var authWatchers: [DispatchSourceFileSystemObject] = []
@@ -58,6 +61,7 @@ final class UsageStore: ObservableObject {
             self?.tickDisks()
         }
         tickDisks()
+        tickCpu()
         Task {
             await refresh()
             if TokenReader.loadGrokAuth() == nil, TokenReader.grokAuthIsGhost(), !loginInProgress {
@@ -73,6 +77,11 @@ final class UsageStore: ObservableObject {
             .autoconnect()
             .sink { [weak self] _ in
                 self?.tickDisks()
+            }
+        cpuTimer = Timer.publish(every: 3, tolerance: 0.3, on: .main, in: .common)
+            .autoconnect()
+            .sink { [weak self] _ in
+                self?.tickCpu()
             }
     }
 
@@ -211,6 +220,8 @@ final class UsageStore: ObservableObject {
             }
         }
         lines.append("Memory: \(memory?.barLabel ?? "M —") · \(memory?.sizeLabel ?? "Unavailable")")
+        lines.append(cpu.summary)
+        if let averages = cpu.averageLine { lines.append(averages) }
         for disk in disks {
             lines.append("\(disk.name): \(Int(disk.usedPct.rounded()))% — \(disk.sizeLabel) · \(disk.statusLabel) · \(disk.rateLabel)")
         }
@@ -266,6 +277,7 @@ final class UsageStore: ObservableObject {
         parts.append("login:\(loginInProgress ? 1 : 0)")
         parts.append("code:\(deviceUserCode)")
         parts.append("note:\(deviceNote)")
+        parts.append("cpu:\(cpu.topology.groups.map { $0.indices.count })")
         parts.append("disks:\(diskLayoutToken(disks))")
         parts.append("hidden:\(diskLayoutToken(hiddenDisks))")
         parts.append("expanded:\(expandedDiskID ?? "")")
@@ -397,6 +409,7 @@ final class UsageStore: ObservableObject {
         stopWatch()
         timer?.cancel()
         diskTimer?.cancel()
+        cpuTimer?.cancel()
         DiskMonitor.stop()
         deviceTask?.cancel()
         NSApplication.shared.terminate(nil)
@@ -498,6 +511,14 @@ final class UsageStore: ObservableObject {
             )
             UNUserNotificationCenter.current().add(req)
         }
+    }
+
+    private func tickCpu() {
+        let next = cpuMonitor.sample()
+        guard next != cpu else { return }
+        let topologyChanged = next.topology != cpu.topology
+        cpu = next
+        if topologyChanged { requestPanelRelayout() }
     }
 
     private func tickDisks() {

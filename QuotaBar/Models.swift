@@ -323,6 +323,106 @@ struct MemoryUsage: Equatable {
     }
 }
 
+struct CpuTopology: Equatable {
+    enum Kind: String {
+        case superCore = "Super"
+        case performance = "Performance"
+        case efficiency = "Efficiency"
+        case all = "Logical CPUs"
+
+        var mark: String { String(rawValue.prefix(1)) }
+    }
+
+    struct Group: Equatable {
+        let kind: Kind
+        let coreCount: Int?
+        let indices: [Int]
+
+        var countLabel: String {
+            guard let coreCount else { return "\(indices.count) logical CPUs" }
+            if kind != .all { return "\(kind.mark) \(coreCount)" }
+            let cores = "\(coreCount) \(coreCount == 1 ? "core" : "cores")"
+            return coreCount == indices.count ? cores : "\(cores) · \(indices.count) logical"
+        }
+    }
+
+    var groups: [Group] = []
+    var countLabel: String { groups.map(\.countLabel).joined(separator: " · ") }
+    var logicalCount: Int { groups.reduce(0) { $0 + $1.indices.count } }
+
+    static func singleGroup(logical: Int, physical: Int?) -> CpuTopology {
+        let physical = physical.flatMap { $0 > 0 && $0 <= logical ? $0 : nil }
+        return CpuTopology(groups: [
+            Group(kind: .all, coreCount: physical, indices: Array(0..<logical)),
+        ])
+    }
+
+    /// Resolve slot types against the kernel's tier counts before labeling any readings.
+    static func grouped(levels: [(kind: Kind, physical: Int, logical: Int)], markers: [String]) -> CpuTopology? {
+        let kinds = levels.map(\.kind)
+        guard kinds.count > 1, Set(kinds).count == kinds.count, !kinds.contains(.all),
+              levels.reduce(0, { $0 + $1.logical }) == markers.count else { return nil }
+        let hasSuper = kinds.contains(.superCore)
+        var groups: [Group] = []
+        for level in levels {
+            let marker: String
+            switch level.kind {
+            case .superCore: marker = "P"
+            case .performance: marker = hasSuper ? "M" : "P"
+            case .efficiency: marker = "E"
+            case .all: return nil
+            }
+            let indices = markers.indices.filter { markers[$0] == marker }
+            guard level.physical > 0, level.physical <= level.logical,
+                  indices.count == level.logical else { return nil }
+            groups.append(Group(kind: level.kind, coreCount: level.physical, indices: indices))
+        }
+        return CpuTopology(groups: groups)
+    }
+}
+
+struct CpuUsage: Equatable {
+    var topology = CpuTopology()
+    var totalPercent: Int?
+    var corePercentages: [Int?] = []
+    var tone: Tone = .empty
+
+    var percentLabel: String? { totalPercent.map { "\($0)%" } }
+    var barLabel: String { "CPU \(percentLabel ?? "—")" }
+
+    var detailLabel: String {
+        let usage = percentLabel ?? "Unavailable"
+        let counts = topology.countLabel
+        return counts.isEmpty ? usage : "\(usage) · \(counts)"
+    }
+
+    var summary: String { "CPU \(detailLabel)" }
+
+    var averageLine: String? {
+        guard totalPercent != nil else { return nil }
+        let averages = topology.groups.map { group in
+            let values = group.indices.compactMap { corePercent(at: $0) }
+            let label = group.kind == .all ? "Logical CPU avg" : "\(group.kind.mark) avg"
+            guard !values.isEmpty else { return "\(label) —" }
+            let average = Double(values.reduce(0, +)) / Double(values.count)
+            return "\(label) \(Int(average.rounded()))%"
+        }
+        return averages.isEmpty ? nil : averages.joined(separator: " · ")
+    }
+
+    func corePercent(at index: Int) -> Int? {
+        corePercentages.indices.contains(index) ? corePercentages[index] : nil
+    }
+
+    /// Color requires two consecutive samples at the threshold. The number stays live.
+    static func tone(current: Double, previous: Double?) -> Tone {
+        let sustained = min(current, previous ?? 0)
+        if sustained >= 96 { return .crit }
+        if sustained >= 90 { return .warn }
+        return .ok
+    }
+}
+
 struct Snapshot {
     private var byKey: [LaneKey: Lane]
     var fetchedAt: Date
@@ -359,19 +459,21 @@ struct Snapshot {
         Self.title(from: Self.barGroups(lanes: barLanes, disks: []))
     }
 
-    func barGroups(disks: [DiskVolume], memory: MemoryUsage? = nil) -> [[BarToken]] {
-        Self.barGroups(lanes: barLanes, disks: disks, memory: memory)
+    func barGroups(disks: [DiskVolume], memory: MemoryUsage? = nil, cpu: CpuUsage = CpuUsage()) -> [[BarToken]] {
+        Self.barGroups(lanes: barLanes, disks: disks, memory: memory, cpu: cpu)
     }
 
-    func barTitle(disks: [DiskVolume], memory: MemoryUsage? = nil) -> String {
-        Self.title(from: barGroups(disks: disks, memory: memory))
+    func barTitle(disks: [DiskVolume], memory: MemoryUsage? = nil, cpu: CpuUsage = CpuUsage()) -> String {
+        Self.title(from: barGroups(disks: disks, memory: memory, cpu: cpu))
     }
 
-    /// One group per provider, disk, or RAM, joined later with ` · `.
+    /// One group per provider, disk, RAM, or CPU, joined later with ` · `.
     /// A Claude lane that has AC / AT / AF marks is one group of compact tokens
     /// (`AC 19  AT 82  AF 94`). Grok stays `G 21` (the shared pool). Cursor and
     /// Grok Bot are dropped. GO has independently colored 5h and weekly figures.
-    static func barGroups(lanes: [Lane], disks: [DiskVolume], memory: MemoryUsage? = nil) -> [[BarToken]] {
+    static func barGroups(
+        lanes: [Lane], disks: [DiskVolume], memory: MemoryUsage? = nil, cpu: CpuUsage = CpuUsage()
+    ) -> [[BarToken]] {
         var groups: [[BarToken]] = []
         for lane in lanes where !lane.key.foldedIntoGrok {
             if lane.key == .google {
@@ -401,6 +503,7 @@ struct Snapshot {
             groups.append([BarToken(text: "\(bit.letter) \(bit.pct)", tone: bit.tone)])
         }
         groups.append([BarToken(text: memory?.barLabel ?? "M —", tone: memory?.tone ?? .empty)])
+        groups.append([BarToken(text: cpu.barLabel, tone: cpu.tone)])
         return groups
     }
 

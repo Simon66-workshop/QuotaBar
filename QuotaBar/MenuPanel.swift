@@ -85,6 +85,7 @@ struct MenuPanel: View {
                 ConnectCell(idle: connectLanes)
             }
             MemoryRow(usage: store.memory)
+            CpuRow(usage: store.cpu)
             DiskSection()
             footer
         }
@@ -103,7 +104,7 @@ struct MenuPanel: View {
                 Text("QuotaBar")
                     .font(.system(size: 15, weight: .semibold))
                 Spacer()
-                Text("v1.8.27")
+                Text("v1.8.29")
                     .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(.tertiary)
             }
@@ -814,6 +815,49 @@ struct MemoryRow: View {
         .padding(.horizontal, 2)
         .padding(.vertical, PanelSpace.row)
         .help("Active + wired + compressed physical memory; not memory pressure")
+    }
+}
+
+struct CpuRow: View {
+    let usage: CpuUsage
+    private let columns = [GridItem(.adaptive(minimum: 34, maximum: 38), spacing: 4)]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack {
+                Text("CPU")
+                    .font(.system(size: 12, weight: .medium))
+                Spacer()
+                Text(usage.detailLabel)
+                    .font(.system(size: 11).monospacedDigit())
+                    .foregroundStyle(usage.tone == .ok || usage.tone == .empty ? Color.secondary : toneColor(usage.tone))
+                    .lineLimit(1)
+            }
+            ForEach(usage.topology.groups, id: \.kind) { group in
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(group.kind.rawValue)
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(.secondary)
+                    LazyVGrid(columns: columns, alignment: .leading, spacing: 3) {
+                        ForEach(group.indices.indices, id: \.self) { offset in
+                            let percent = usage.corePercent(at: group.indices[offset])
+                            let label = "\(group.kind.rawValue) \(offset + 1) · \(percent.map { "\($0)%" } ?? "Unavailable")"
+                            Text(percent.map { "\($0)%" } ?? "—")
+                                .font(.system(size: 10).monospacedDigit())
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 2)
+                                .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 4))
+                                .help(label)
+                                .accessibilityLabel(label)
+                        }
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 2)
+        .padding(.vertical, PanelSpace.row)
     }
 }
 

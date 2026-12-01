@@ -1,5 +1,5 @@
 #!/bin/bash
-# Compile and run usage, menu-bar, RAM, and panel-fit regression checks.
+# Compile and run usage, menu-bar, RAM, CPU, and panel-fit regression checks.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"

@@ -1,6 +1,6 @@
-# QuotaBar 1.8.27
+# QuotaBar 1.8.29
 
-Mac menu bar extra for live usage. **G** is the shared weekly pool (X Subscription Super: Grok, Cursor, and Grok Bot). **GO** is Google Gemini model quota from the official Antigravity CLI. ChatGPT / Codex, Claude, local and external disks, and local RAM stay on the bar.
+Mac menu bar extra for live usage. **G** is the shared weekly pool (X Subscription Super: Grok, Cursor, and Grok Bot). **GO** is Google Gemini model quota from the official Antigravity CLI. The bar also shows ChatGPT / Codex, Claude, local and external disks, RAM, and CPU.
 
 **Do not open `QuotaBar.xcodeproj`.** That path is retired.
 
@@ -22,13 +22,14 @@ QuotaBar appears on the right of the menu bar. Existing unconnected services sta
 - **D** fullest visible disk used %
 - **E** each external disk
 - **M** local RAM used % (for example, `M 63%`)
+- **CPU** total local CPU utilization (for example, `CPU 23%`)
 
 Cursor and Grok Bot are not separate bar, tooltip, or panel items.
 
 - **Left-click** the bar → glass panel (details, connect, hide disks)
 - **Right-click** the bar → short native menu (refresh / copy / alerts / quit)
 
-The panel header should say **v1.8.27** (build **40**). If it still says an older version, quit QuotaBar and run `Start QuotaBar.command` again. **For this local upgrade review, do not install or launch it; use the candidate-only build below.**
+The panel header should say **v1.8.29** (build **41**). For the local CPU review, use the separate compile-only candidate.
 
 Later launches: just double-click `Start QuotaBar.command` again.
 
@@ -38,6 +39,7 @@ Later launches: just double-click `Start QuotaBar.command` again.
 - ChatGPT: `~/.codex/auth.json` after `codex login` (refreshes the token itself)
 - Claude: Claude Desktop first. The signed-in Claude.app session lives in `~/Library/Application Support/Claude/` (`Network/Cookies` or `Cookies`, plus `config.json` when it has an oauth token cache). The cookie key is the login-keychain item **Claude Safe Storage** (read with `/usr/bin/security`, never written to a log). QuotaBar calls the same `claude.ai` usage endpoint Settings → Usage uses and shows Current session (AC), This week (AT), and Fable this week (AF) when that window is in the payload. The menu bar prints them as `AC 19  AT 82  AF 94`. A missing window, including Fable on non-Max plans, is left out. There is no plain usage-percent file to read. Claude Code oauth (`Claude Code-credentials`, `~/.claude/.credentials.json`) is only a fallback when that login already exists. A terminal `claude` login is not required.
 - Memory: local Mach VM statistics and physical RAM; no extra permission or entitlement
+- CPU uses local Mach processor ticks. Core counts come from runtime sysctl values and core groups use the system's processor topology.
 - Google: only the already-signed-in Antigravity CLI's read-only `/usage` JSON, specifically `command.data.groups`. QuotaBar does not discover Google credentials, log in, read Google auth files or Keychain, invoke `gemini`, or call another quota endpoint. See GO below.
 - Disks: mounted local + external volumes (auto add/remove), capacity, read/write rate, status
 
@@ -47,7 +49,17 @@ If Claude stays under Connect, open Claude Desktop while signed in, then click R
 
 Plug in a USB / Thunderbolt disk and it appears in the panel; eject it and it disappears. Hide Time Machine or VM disks from the panel — they stay off the bar until you Show them again.
 
-The bar only turns orange / red on a token that is actually high (85%+ services, 90%+ disks / RAM). A normal 60–80% day stays neutral.
+The bar marks high utilization in orange or red (85%+ services, 90%+ disks / RAM, and sustained 90%+ CPU).
+
+## 1.8.29 — CPU utilization
+
+The glass panel shows total CPU utilization, core counts, and a compact grid of percentages by core group. The native menu and tooltip show the total and counts. Copy adds one line with the average for each group.
+
+Group labels follow the macOS performance-level names. Performance/Efficiency Macs show counts such as `P 8 · E 4`. The 30-core M5 Ultra Studio reports `S 10 · P 20` for Super and Performance. Single-level Macs and machines with unverified group assignments show a single group with the available physical and logical counts.
+
+A dedicated 3-second timer reads `host_processor_info(PROCESSOR_CPU_LOAD_INFO)`. CPU utilization is the delta of user plus system ticks divided by the delta of user, system, idle, and nice ticks, summed across processors for the total. The first read establishes a baseline. A failed read clears the value and the next successful read establishes a fresh baseline. The bar shows `CPU —` while the value is unavailable. The percent updates every sample. Two consecutive samples must reach 90% for orange or 96% for red, and the color drops as soon as the current sample drops below a threshold. CPU has no alert. The service refresh stays at 90s and RAM shares the 12s closed / 3s open disk poll.
+
+Run `bash QuotaBarTests/run.sh` for offline regressions and `bash QuotaBarTests/check-cpu.sh` for a live sampler check without starting QuotaBar. Use `QUOTABAR_TEST_OUT`, `QUOTABAR_CPU_CHECK_OUT`, and `QUOTABAR_MODULE_CACHE` to choose output locations.
 
 ## 1.8.25 — GO (Google / Antigravity)
 
