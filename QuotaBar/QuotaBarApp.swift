@@ -55,12 +55,12 @@ final class QuotaBarApp: NSObject, NSApplicationDelegate {
         self.store = store
 
         rebuildStatusItem()
-        applyTitle(store.snap, disks: store.disks, memory: store.memory, cpu: store.cpu)
+        applyTitle(store.snap, disks: store.diskLists, memory: store.memory, cpu: store.cpu)
 
         let cpuTitle = store.$cpu.removeDuplicates { previous, current in
             previous.summary == current.summary && previous.tone == current.tone
         }
-        titleWatch = Publishers.CombineLatest4(store.$snap, store.$disks, store.$memory, cpuTitle)
+        titleWatch = Publishers.CombineLatest4(store.$snap, store.$diskLists, store.$memory, cpuTitle)
             .receive(on: RunLoop.main)
             .sink { [weak self] snap, disks, memory, cpu in
                 self?.applyTitle(snap, disks: disks, memory: memory, cpu: cpu)
@@ -118,7 +118,7 @@ final class QuotaBarApp: NSObject, NSApplicationDelegate {
         statusItem = item
         rebindBar()
         if let store {
-            applyTitle(store.snap, disks: store.disks, memory: store.memory, cpu: store.cpu)
+            applyTitle(store.snap, disks: store.diskLists, memory: store.memory, cpu: store.cpu)
         }
     }
 
@@ -452,7 +452,9 @@ final class QuotaBarApp: NSObject, NSApplicationDelegate {
         let menu = NSMenu()
         menu.autoenablesItems = false
 
-        let title = store.snap.barTitle(disks: store.disks, memory: store.memory, cpu: store.cpu)
+        let title = store.snap.barTitle(
+            disks: store.disks, hiddenDisks: store.hiddenDisks, memory: store.memory, cpu: store.cpu
+        )
         let header = NSMenuItem(title: title, action: nil, keyEquivalent: "")
         header.isEnabled = false
         menu.addItem(header)
@@ -491,9 +493,9 @@ final class QuotaBarApp: NSObject, NSApplicationDelegate {
     @objc func menuToggleLogin() { store?.toggleLaunchAtLogin() }
     @objc func menuQuit() { store?.quit() }
 
-    private func applyTitle(_ snap: Snapshot, disks: [DiskVolume], memory: MemoryUsage?, cpu: CpuUsage) {
+    private func applyTitle(_ snap: Snapshot, disks: UsageStore.DiskLists, memory: MemoryUsage?, cpu: CpuUsage) {
         guard let button = statusItem?.button else { return }
-        let groups = snap.barGroups(disks: disks, memory: memory, cpu: cpu)
+        let groups = snap.barGroups(disks: disks.visible, hiddenDisks: disks.hidden, memory: memory, cpu: cpu)
         let raw = Snapshot.title(from: Array(groups.dropLast())) // CPU updates need no action rebind.
         if raw != lastTitle {
             lastTitle = raw
@@ -551,7 +553,10 @@ final class QuotaBarApp: NSObject, NSApplicationDelegate {
         }
         tip.append("Memory \(memory?.barLabel ?? "M —") · \(memory?.sizeLabel ?? "Unavailable")")
         tip.append(cpu.summary)
-        tip.append(contentsOf: disks.map { "\($0.name) \(Int($0.usedPct.rounded()))% · \($0.sizeLabel) · \($0.rateLabel)" })
+        let letters = disks.letters
+        tip.append(contentsOf: disks.visible.map {
+            "\(letters[$0.id, default: "D"]) \($0.name) \(Int($0.usedPct.rounded()))% · \($0.sizeLabel) · \($0.rateLabel)"
+        })
         button.toolTip = tip.isEmpty ? "QuotaBar" : tip.joined(separator: "\n")
     }
 

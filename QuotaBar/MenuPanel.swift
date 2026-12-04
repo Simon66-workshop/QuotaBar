@@ -104,7 +104,7 @@ struct MenuPanel: View {
                 Text("QuotaBar")
                     .font(.system(size: 15, weight: .semibold))
                 Spacer()
-                Text("v1.8.29")
+                Text("v1.8.30")
                     .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(.tertiary)
             }
@@ -865,6 +865,8 @@ private struct DiskSection: View {
     @EnvironmentObject private var store: UsageStore
 
     var body: some View {
+        let letters = store.diskLists.letters
+        let markWidth = max(Col.mark, CGFloat(letters.values.map(\.count).max() ?? 1) * 7)
         VStack(alignment: .leading, spacing: PanelSpace.label) {
             HStack {
                 Text("Disks")
@@ -883,7 +885,7 @@ private struct DiskSection: View {
             } else if !store.disks.isEmpty {
                 Grid(alignment: .center, horizontalSpacing: Col.gap, verticalSpacing: 0) {
                     GridRow {
-                        Text("").frame(width: Col.mark, height: 12)
+                        Text("").frame(width: markWidth, height: 12)
                         Text("Name").gridHeader()
                         Text("Used").frame(width: Col.used, alignment: .trailing)
                         Color.clear.frame(width: Col.bar, height: 1)
@@ -902,21 +904,28 @@ private struct DiskSection: View {
                             Button {
                                 store.toggleInspect(disk)
                             } label: {
-                                Text(disk.barLetter)
+                                Text(letters[disk.id, default: "D"])
                                     .font(.system(size: 11, weight: .bold).monospaced())
                                     .foregroundStyle(disk.kind == .external ? Color.accentColor : Color.secondary)
-                                    .frame(width: Col.mark, alignment: .center)
+                                    .frame(width: markWidth, alignment: .center)
                             }
                             .buttonStyle(.plain)
                             Button {
                                 store.toggleInspect(disk)
                             } label: {
                                 HStack(spacing: 4) {
-                                    Text(disk.name)
-                                        .font(.system(size: 12, weight: .medium))
-                                        .lineLimit(2)
-                                        .multilineTextAlignment(.leading)
-                                        .fixedSize(horizontal: false, vertical: true)
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(disk.name)
+                                            .font(.system(size: 12, weight: .medium))
+                                            .lineLimit(2)
+                                            .multilineTextAlignment(.leading)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                        if disk.kind == .external {
+                                            Text(disk.totalLabel)
+                                                .font(.system(size: 10).monospacedDigit())
+                                                .foregroundStyle(.secondary)
+                                        }
+                                    }
                                     if disk.justChanged != nil {
                                         Text("new")
                                             .font(.system(size: 9, weight: .semibold))
@@ -953,7 +962,7 @@ private struct DiskSection: View {
                         .background(index % 2 == 1 ? Color.white.opacity(0.045) : Color.clear, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
                         if store.expandedDiskID == disk.id {
                             GridRow {
-                                Color.clear.frame(width: Col.mark)
+                                Color.clear.frame(width: markWidth)
                                 healthCell(disk)
                                     .gridCellColumns(5)
                                 Color.clear.frame(width: Col.action)
@@ -983,16 +992,23 @@ private struct DiskSection: View {
                 .padding(.top, 4)
                 ForEach(store.hiddenDisks) { disk in
                     HStack(spacing: Col.gap) {
-                        Text(disk.barLetter)
+                        Text(letters[disk.id, default: "D"])
                             .font(.system(size: 11, weight: .bold).monospaced())
                             .foregroundStyle(.tertiary)
-                            .frame(width: Col.mark, alignment: .center)
-                        Text(disk.name)
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(2)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .frame(width: markWidth, alignment: .center)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(disk.name)
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(2)
+                                .fixedSize(horizontal: false, vertical: true)
+                            if disk.kind == .external {
+                                Text(disk.totalLabel)
+                                    .font(.system(size: 10).monospacedDigit())
+                                    .foregroundStyle(.tertiary)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         if let hint = disk.ignoreHint {
                             Text(hint)
                                 .font(.system(size: 10))

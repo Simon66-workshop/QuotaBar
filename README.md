@@ -1,4 +1,4 @@
-# QuotaBar 1.8.29
+# QuotaBar 1.8.30
 
 Mac menu bar extra for live usage. **G** is the shared weekly pool (X Subscription Super: Grok, Cursor, and Grok Bot). **GO** is Google Gemini model quota from the official Antigravity CLI. The bar also shows ChatGPT / Codex, Claude, local and external disks, RAM, and CPU.
 
@@ -19,8 +19,8 @@ QuotaBar appears on the right of the menu bar. Existing unconnected services sta
 - **O** ChatGPT / Codex (5-hour + weekly)
 - **AC / AT / AF** Claude current session, this week, and Fable this week (AF hidden when that limit is absent)
 - **GO** Google / Antigravity — separate **used** percentages for Gemini Models **5h** (current) and **W** (weekly), without `%` on the bar (e.g. `GO 5h:80  W:25`); Argon and third-party quotas stay separate in the panel
-- **D** fullest visible disk used %
-- **E** each external disk
+- **D** fullest visible internal disk used %
+- **E0, E1, E2…** external disks by total capacity, largest first (e.g. `E0 30 · E1 88`)
 - **M** local RAM used % (for example, `M 63%`)
 - **CPU** total local CPU utilization (for example, `CPU 23%`)
 
@@ -29,7 +29,7 @@ Cursor and Grok Bot are not separate bar, tooltip, or panel items.
 - **Left-click** the bar → glass panel (details, connect, hide disks)
 - **Right-click** the bar → short native menu (refresh / copy / alerts / quit)
 
-The panel header should say **v1.8.29** (build **41**). For the local CPU review, use the separate compile-only candidate.
+The panel header should say **v1.8.30** (build **42**). For the local CPU review, use the separate compile-only candidate.
 
 Later launches: just double-click `Start QuotaBar.command` again.
 
@@ -50,6 +50,10 @@ If Claude stays under Connect, open Claude Desktop while signed in, then click R
 Plug in a USB / Thunderbolt disk and it appears in the panel; eject it and it disappears. Hide Time Machine or VM disks from the panel — they stay off the bar until you Show them again.
 
 The bar marks high utilization in orange or red (85%+ services, 90%+ disks / RAM, and sustained 90%+ CPU).
+
+## 1.8.30 — External disk numbers
+
+The largest mounted external volume is **E0**, even when it is the only one. Smaller volumes get **E1**, **E2**, and so on. Equal capacities sort by volume name, then by volume ID. The bar shows the visible volumes among **E0–E3**. The Disks and Hidden sections show the number, volume name, and total capacity. Hiding a volume keeps its number reserved while it is mounted.
 
 ## 1.8.29 — CPU utilization
 
@@ -204,7 +208,7 @@ Audit: do not rebuild IOKit topology on hot-plug when the panel is closed. Cache
 
 ## 1.8
 
-External Fixed PCI-E / USB volumes are classified via DiskArbitration `DeviceInternal` + protocol (USB / Thunderbolt), not “ejectable”. The menu bar shows `D` for the hottest internal volume and a separate `E` for each external disk. Appear / disappear / volume-path callbacks update the bar immediately. Swift 6.3.3 compile: `contentRect`/`frameRect` are methods, `@MainActor` on the app, `PROC_ALL_PIDS` as `UInt32`, `MAXPATHLEN`.
+External Fixed PCI-E / USB volumes are classified via DiskArbitration `DeviceInternal` + protocol (USB / Thunderbolt), not “ejectable”. The menu bar shows `D` for the hottest internal volume and numbered tokens such as `E0 45 · E1 37` for external volumes. Appear / disappear / volume-path callbacks update the bar immediately. Swift 6.3.3 compile: `contentRect`/`frameRect` are methods, `@MainActor` on the app, `PROC_ALL_PIDS` as `UInt32`, `MAXPATHLEN`.
 
 ## 1.7.1
 
