@@ -323,8 +323,8 @@ func runDiskLetterChecks() {
     let image = disk("i", "Image", 10_000_000_000, 20, kind: .image)
     check(DiskVolume.assignedLetters(in: [small]) == ["s": "E0"], "one external starts at E0")
     check(DiskVolume.assignedLetters(in: [large, internalDisk, small, image]) ==
-          ["s": "E0", "l": "E1", "d": "D", "i": "D"], "capacities rank only external disks")
-    check(Snapshot.vacant.barTitle(disks: [large, internalDisk, small]) == "D 70 · E0 88 · E1 95 · M — · CPU —",
+          ["l": "E0", "s": "E1", "d": "D", "i": "D"], "capacities rank only external disks")
+    check(Snapshot.vacant.barTitle(disks: [large, internalDisk, small]) == "D 70 · E0 95 · E1 88 · M — · CPU —",
           "bar follows capacity order regardless of utilization")
 
     let alpha1 = disk("a1", "Alpha", large.totalBytes, 30)
@@ -332,21 +332,23 @@ func runDiskLetterChecks() {
     let beta = disk("b", "Beta", large.totalBytes, 99)
     let mounted = [large, internalDisk, alpha2, beta, small, alpha1]
     let letters = DiskVolume.assignedLetters(in: mounted)
-    check(letters["l"] == "E3" && letters["b"] == "E4", "equal capacity uses volume name order")
-    check(letters["a1"] == "E1" && letters["a2"] == "E2", "equal capacity and name use ID order")
+    check(letters["l"] == "E2" && letters["b"] == "E3", "equal capacity uses volume name order")
+    check(letters["a1"] == "E0" && letters["a2"] == "E1", "equal capacity and name use ID order")
     check(DiskVolume.assignedLetters(in: [beta, alpha1, small, alpha2, large, internalDisk]) == letters,
           "shuffling the same mounted disks preserves letters")
-    check(Snapshot.vacant.barTitle(disks: mounted) == "D 70 · E0 88 · E1 30 · E2 40 · E3 95 · M — · CPU —",
-          "bar takes the smallest four external disks")
+    check(Snapshot.vacant.barTitle(disks: mounted) == "D 70 · E0 30 · E1 40 · E2 95 · E3 99 · M — · CPU —",
+          "bar takes the largest four external disks")
 
-    let visible = mounted.filter { $0.id != small.id }
-    let hidden = [small]
+    let visible = mounted.filter { $0.id != alpha1.id }
+    let hidden = [alpha1]
     check(DiskVolume.assignedLetters(in: visible + hidden) == letters, "visible and hidden disks share the mounted numbering")
-    check(Snapshot.vacant.barTitle(disks: visible, hiddenDisks: hidden) == "D 70 · E1 30 · E2 40 · E3 95 · M — · CPU —",
+    check(Snapshot.vacant.barTitle(disks: visible, hiddenDisks: hidden) == "D 70 · E1 40 · E2 95 · E3 99 · M — · CPU —",
           "hiding E0 keeps other numbers and skips its bar token")
 
     let many = (0...10).map { disk("disk-\($0)", "External", Int64($0 + 1) * small.totalBytes, 30) }
-    check(DiskVolume.assignedLetters(in: many)["disk-10"] == "E10", "external numbers extend past one digit")
+    check(DiskVolume.assignedLetters(in: many)["disk-10"] == "E0" &&
+          DiskVolume.assignedLetters(in: many)["disk-0"] == "E10",
+          "external numbers extend past one digit and put the largest first")
 }
 
 func runMemoryChecks() {

@@ -267,8 +267,9 @@ struct DiskVolume: Identifiable, Equatable {
 
     var totalLabel: String { Self.bytes(totalBytes) }
 
+    /// Largest total capacity first. Ties use volume name, then volume ID, so numbers stay stable.
     static func externalOrder(_ a: Self, _ b: Self) -> Bool {
-        if a.totalBytes != b.totalBytes { return a.totalBytes < b.totalBytes }
+        if a.totalBytes != b.totalBytes { return a.totalBytes > b.totalBytes }
         if a.name != b.name { return a.name < b.name }
         return a.id < b.id
     }
@@ -539,7 +540,7 @@ struct Snapshot {
         return parts.isEmpty ? "QuotaBar" : parts.joined(separator: " · ")
     }
 
-    /// D is the hottest visible internal / system volume. E0–E3 are the smallest mounted externals.
+    /// D is the hottest visible internal / system volume. E0–E3 are the largest mounted externals.
     static func barDiskBits(
         _ disks: [DiskVolume], hiddenDisks: [DiskVolume] = []
     ) -> [(letter: String, pct: Int, tone: Tone)] {

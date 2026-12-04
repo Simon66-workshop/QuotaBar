@@ -20,7 +20,7 @@ QuotaBar appears on the right of the menu bar. Existing unconnected services sta
 - **AC / AT / AF** Claude current session, this week, and Fable this week (AF hidden when that limit is absent)
 - **GO** Google / Antigravity — separate **used** percentages for Gemini Models **5h** (current) and **W** (weekly), without `%` on the bar (e.g. `GO 5h:80  W:25`); Argon and third-party quotas stay separate in the panel
 - **D** fullest visible internal disk used %
-- **E0, E1, E2…** external disks by total capacity, smallest first (e.g. `E0 88 · E1 30`)
+- **E0, E1, E2…** external disks by total capacity, largest first (e.g. `E0 30 · E1 88`)
 - **M** local RAM used % (for example, `M 63%`)
 - **CPU** total local CPU utilization (for example, `CPU 23%`)
 
@@ -53,7 +53,7 @@ The bar marks high utilization in orange or red (85%+ services, 90%+ disks / RAM
 
 ## 1.8.30 — External disk numbers
 
-The smallest mounted external volume is **E0**, even when it is the only one. Larger volumes get **E1**, **E2**, and so on. Equal capacities sort by volume name, then by volume ID. The bar shows the visible volumes among **E0–E3**. The Disks and Hidden sections show the number, volume name, and total capacity. Hiding a volume keeps its number reserved while it is mounted.
+The largest mounted external volume is **E0**, even when it is the only one. Smaller volumes get **E1**, **E2**, and so on. Equal capacities sort by volume name, then by volume ID. The bar shows the visible volumes among **E0–E3**. The Disks and Hidden sections show the number, volume name, and total capacity. Hiding a volume keeps its number reserved while it is mounted.
 
 ## 1.8.29 — CPU utilization
 

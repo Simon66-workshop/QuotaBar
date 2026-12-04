@@ -5,7 +5,7 @@ First run may ask to install Command Line Tools (not Xcode).
 Then the menu bar shows connected services, Google quota (or GO —), disks, RAM, and CPU.
 
 G shared Grok / Cursor / Bot weekly pool · O Codex · AC / AT / AF Claude
-GO Google / Antigravity Gemini Models used % · D fullest internal disk · E0, E1, … external disks by total capacity · M RAM · CPU utilization
+GO Google / Antigravity Gemini Models used % · D fullest internal disk · E0, E1, … external disks by total capacity, largest first · M RAM · CPU utilization
 The Disks panel shows each external number, volume name, and total capacity.
 Panel header shows v1.8.30 (build 42). See README for GO and CPU details.
 For the local CPU review, use the separate compile-only candidate.
