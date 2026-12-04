@@ -115,7 +115,7 @@ let groups = Snapshot.barGroups(lanes: [
     ),
 ])
 let title = Snapshot.title(from: groups)
-check(title == "G 21 · O 15 · AC 19  AT 82  AF 94 · D 70 · E 40 · M — · CPU —", "bar title \(title)")
+check(title == "G 21 · O 15 · AC 19  AT 82  AF 94 · D 70 · E0 40 · M — · CPU —", "bar title \(title)")
 check(groups.count == 7, "groups \(groups.count)")
 check(groups[2].map(\.tone) == [.ok, .ok, .warn], "bar tones \(groups[2].map(\.tone))")
 check(!title.contains("Chat"), "grok details stayed off the bar")
@@ -282,6 +282,7 @@ let fableTwice = parse("""
 check(fableTwice?.details.filter { $0.mark == "AF" }.count == 1, "differently named Fable sources collapse to one AF \(fableTwice?.details.map(\.label) ?? [])")
 check(Snapshot.title(from: Snapshot.barGroups(lanes: [fableTwice].compactMap { $0 }, disks: [])) == "AC 19  AT 82  AF 94 · M — · CPU —", "bar has a single AF")
 
+runDiskLetterChecks()
 runMemoryChecks()
 runCpuChecks()
 runPanelFitChecks()
@@ -302,6 +303,50 @@ func near(_ value: TimeInterval?, _ expected: TimeInterval) -> Bool {
 func fired(_ decision: PanelRefitDecision, at expected: TimeInterval) -> Bool {
     guard case .schedule(let fireAt) = decision else { return false }
     return near(fireAt, expected)
+}
+
+func runDiskLetterChecks() {
+    func disk(
+        _ id: String, _ name: String, _ bytes: Int64, _ used: Double, kind: DiskKind = .external
+    ) -> DiskVolume {
+        DiskVolume(
+            id: id, name: name, path: "/Volumes/\(name)", kind: kind,
+            totalBytes: bytes, freeBytes: Int64(Double(bytes) * (1 - used / 100)),
+            usedPct: used, readBps: 0, writeBps: 0, isReadOnly: false, isRoot: kind == .internalDrive,
+            justChanged: nil, suggestedIgnore: false, ignoreHint: nil
+        )
+    }
+
+    let small = disk("s", "Transfer", 1_800_000_000_000, 88)
+    let large = disk("l", "Archive", 4_000_000_000_000, 95)
+    let internalDisk = disk("d", "System", 500_000_000_000, 70, kind: .internalDrive)
+    let image = disk("i", "Image", 10_000_000_000, 20, kind: .image)
+    check(DiskVolume.assignedLetters(in: [small]) == ["s": "E0"], "one external starts at E0")
+    check(DiskVolume.assignedLetters(in: [large, internalDisk, small, image]) ==
+          ["s": "E0", "l": "E1", "d": "D", "i": "D"], "capacities rank only external disks")
+    check(Snapshot.vacant.barTitle(disks: [large, internalDisk, small]) == "D 70 · E0 88 · E1 95 · M — · CPU —",
+          "bar follows capacity order regardless of utilization")
+
+    let alpha1 = disk("a1", "Alpha", large.totalBytes, 30)
+    let alpha2 = disk("a2", "Alpha", large.totalBytes, 40)
+    let beta = disk("b", "Beta", large.totalBytes, 99)
+    let mounted = [large, internalDisk, alpha2, beta, small, alpha1]
+    let letters = DiskVolume.assignedLetters(in: mounted)
+    check(letters["l"] == "E3" && letters["b"] == "E4", "equal capacity uses volume name order")
+    check(letters["a1"] == "E1" && letters["a2"] == "E2", "equal capacity and name use ID order")
+    check(DiskVolume.assignedLetters(in: [beta, alpha1, small, alpha2, large, internalDisk]) == letters,
+          "shuffling the same mounted disks preserves letters")
+    check(Snapshot.vacant.barTitle(disks: mounted) == "D 70 · E0 88 · E1 30 · E2 40 · E3 95 · M — · CPU —",
+          "bar takes the smallest four external disks")
+
+    let visible = mounted.filter { $0.id != small.id }
+    let hidden = [small]
+    check(DiskVolume.assignedLetters(in: visible + hidden) == letters, "visible and hidden disks share the mounted numbering")
+    check(Snapshot.vacant.barTitle(disks: visible, hiddenDisks: hidden) == "D 70 · E1 30 · E2 40 · E3 95 · M — · CPU —",
+          "hiding E0 keeps other numbers and skips its bar token")
+
+    let many = (0...10).map { disk("disk-\($0)", "External", Int64($0 + 1) * small.totalBytes, 30) }
+    check(DiskVolume.assignedLetters(in: many)["disk-10"] == "E10", "external numbers extend past one digit")
 }
 
 func runMemoryChecks() {

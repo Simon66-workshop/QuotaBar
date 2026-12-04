@@ -5,6 +5,13 @@ import UserNotifications
 
 @MainActor
 final class UsageStore: ObservableObject {
+    struct DiskLists {
+        var visible: [DiskVolume] = []
+        var hidden: [DiskVolume] = []
+
+        var letters: [String: String] { DiskVolume.assignedLetters(in: visible + hidden) }
+    }
+
     @Published var snap = Snapshot.vacant
     @Published var busy = false
     @Published var launchAtLogin: Bool
@@ -13,14 +20,16 @@ final class UsageStore: ObservableObject {
     @Published var deviceNote: String = ""
     @Published var loginInProgress = false
     @Published var copiedNote: String = ""
-    @Published var disks: [DiskVolume] = []
+    @Published private(set) var diskLists = DiskLists()
     @Published var memory: MemoryUsage?
     @Published private(set) var cpu = CpuUsage()
-    @Published var hiddenDisks: [DiskVolume] = []
     @Published var ignoredIDs: Set<String>
     @Published var expandedDiskID: String?
     @Published var diskHealth: [String: DiskHealth] = [:]
     @Published var healthBusyID: String?
+
+    var disks: [DiskVolume] { diskLists.visible }
+    var hiddenDisks: [DiskVolume] { diskLists.hidden }
 
     var onWillOpenBrowser: (() -> Void)?
     var onLoginFinished: (() -> Void)?
@@ -222,8 +231,9 @@ final class UsageStore: ObservableObject {
         lines.append("Memory: \(memory?.barLabel ?? "M —") · \(memory?.sizeLabel ?? "Unavailable")")
         lines.append(cpu.summary)
         if let averages = cpu.averageLine { lines.append(averages) }
+        let letters = diskLists.letters
         for disk in disks {
-            lines.append("\(disk.name): \(Int(disk.usedPct.rounded()))% — \(disk.sizeLabel) · \(disk.statusLabel) · \(disk.rateLabel)")
+            lines.append("\(letters[disk.id, default: "D"]) \(disk.name): \(Int(disk.usedPct.rounded()))% — \(disk.sizeLabel) · \(disk.statusLabel) · \(disk.rateLabel)")
         }
         let text = lines.joined(separator: "\n")
         NSPasteboard.general.clearContents()
@@ -580,12 +590,13 @@ final class UsageStore: ObservableObject {
         }
 
         next.sort { a, b in
+            let aExt = a.kind == .external
+            let bExt = b.kind == .external
+            if aExt != bExt { return !aExt }
+            if aExt { return DiskVolume.externalOrder(a, b) }
             let aNew = a.justChanged != nil
             let bNew = b.justChanged != nil
             if aNew != bNew { return aNew }
-            let aExt = a.kind == .external
-            let bExt = b.kind == .external
-            if aExt != bExt { return aExt }
             if abs(a.usedPct - b.usedPct) >= 0.5 { return a.usedPct > b.usedPct }
             if a.isRoot != b.isRoot { return a.isRoot }
             return a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
@@ -594,20 +605,19 @@ final class UsageStore: ObservableObject {
         let visible = next.filter { !ignoredIDs.contains($0.id) }
         let hidden = next.filter { ignoredIDs.contains($0.id) }
 
-        if sameDisks(previous, visible), hiddenDisks.map(\.id) == hidden.map(\.id) { return }
         let beforeLayout = diskLayoutToken(previous) + "#" + diskLayoutToken(hiddenDisks)
         let afterLayout = diskLayoutToken(visible) + "#" + diskLayoutToken(hidden)
-        disks = visible
-        hiddenDisks = hidden
+        if afterLayout == beforeLayout, sameDisks(previous, visible) { return }
+        diskLists = DiskLists(visible: visible, hidden: hidden)
         notifyIfNeeded(snap)
         if afterLayout != beforeLayout {
             requestPanelRelayout()
         }
     }
 
-    /// Names, mount badges, and hidden rows change the panel. Rates and percents do not.
+    /// Names, capacities, mount badges, and hidden rows change the panel. Rates and percents do not.
     private func diskLayoutToken(_ list: [DiskVolume]) -> String {
-        list.map { "\($0.id)\u{1f}\($0.name)\u{1f}\($0.justChanged ?? "")\u{1f}\($0.ignoreHint ?? "")" }
+        list.map { "\($0.id)\u{1f}\($0.name)\u{1f}\($0.kindLabel)\u{1f}\($0.totalBytes)\u{1f}\($0.justChanged ?? "")\u{1f}\($0.ignoreHint ?? "")" }
             .joined(separator: "\u{1e}")
     }
 

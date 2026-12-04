@@ -263,9 +263,29 @@ struct DiskVolume: Identifiable, Equatable {
 
     var kindLabel: String { kind.rawValue }
 
-    var barLetter: String { kind == .external ? "E" : "D" }
-
     var freeLabel: String { Self.bytes(freeBytes) }
+
+    var totalLabel: String { Self.bytes(totalBytes) }
+
+    static func externalOrder(_ a: Self, _ b: Self) -> Bool {
+        if a.totalBytes != b.totalBytes { return a.totalBytes < b.totalBytes }
+        if a.name != b.name { return a.name < b.name }
+        return a.id < b.id
+    }
+
+    /// Pass all mounted disks, including hidden ones, to keep their numbers reserved.
+    static func numberedExternals(in disks: [Self]) -> [(disk: Self, letter: String)] {
+        disks.filter { $0.kind == .external }.sorted(by: externalOrder).enumerated().map {
+            (disk: $0.element, letter: "E\($0.offset)")
+        }
+    }
+
+    /// Use the full mounted set before selecting visible or hidden rows.
+    static func assignedLetters(in disks: [Self]) -> [String: String] {
+        var letters = Dictionary(uniqueKeysWithValues: numberedExternals(in: disks).map { ($0.disk.id, $0.letter) })
+        for disk in disks where disk.kind != .external { letters[disk.id] = "D" }
+        return letters
+    }
 
     var rateShort: String {
         if readBps + writeBps < 50_000 { return "—" }
@@ -459,12 +479,16 @@ struct Snapshot {
         Self.title(from: Self.barGroups(lanes: barLanes, disks: []))
     }
 
-    func barGroups(disks: [DiskVolume], memory: MemoryUsage? = nil, cpu: CpuUsage = CpuUsage()) -> [[BarToken]] {
-        Self.barGroups(lanes: barLanes, disks: disks, memory: memory, cpu: cpu)
+    func barGroups(
+        disks: [DiskVolume], hiddenDisks: [DiskVolume] = [], memory: MemoryUsage? = nil, cpu: CpuUsage = CpuUsage()
+    ) -> [[BarToken]] {
+        Self.barGroups(lanes: barLanes, disks: disks, hiddenDisks: hiddenDisks, memory: memory, cpu: cpu)
     }
 
-    func barTitle(disks: [DiskVolume], memory: MemoryUsage? = nil, cpu: CpuUsage = CpuUsage()) -> String {
-        Self.title(from: barGroups(disks: disks, memory: memory, cpu: cpu))
+    func barTitle(
+        disks: [DiskVolume], hiddenDisks: [DiskVolume] = [], memory: MemoryUsage? = nil, cpu: CpuUsage = CpuUsage()
+    ) -> String {
+        Self.title(from: barGroups(disks: disks, hiddenDisks: hiddenDisks, memory: memory, cpu: cpu))
     }
 
     /// One group per provider, disk, RAM, or CPU, joined later with ` · `.
@@ -472,7 +496,8 @@ struct Snapshot {
     /// (`AC 19  AT 82  AF 94`). Grok stays `G 21` (the shared pool). Cursor and
     /// Grok Bot are dropped. GO has independently colored 5h and weekly figures.
     static func barGroups(
-        lanes: [Lane], disks: [DiskVolume], memory: MemoryUsage? = nil, cpu: CpuUsage = CpuUsage()
+        lanes: [Lane], disks: [DiskVolume], hiddenDisks: [DiskVolume] = [],
+        memory: MemoryUsage? = nil, cpu: CpuUsage = CpuUsage()
     ) -> [[BarToken]] {
         var groups: [[BarToken]] = []
         for lane in lanes where !lane.key.foldedIntoGrok {
@@ -499,7 +524,7 @@ struct Snapshot {
                 groups.append([BarToken(text: "\(lane.key.letter) —", tone: lane.tone)])
             }
         }
-        for bit in barDiskBits(disks) {
+        for bit in barDiskBits(disks, hiddenDisks: hiddenDisks) {
             groups.append([BarToken(text: "\(bit.letter) \(bit.pct)", tone: bit.tone)])
         }
         groups.append([BarToken(text: memory?.barLabel ?? "M —", tone: memory?.tone ?? .empty)])
@@ -514,16 +539,18 @@ struct Snapshot {
         return parts.isEmpty ? "QuotaBar" : parts.joined(separator: " · ")
     }
 
-    /// D = hottest internal / system volume. Each external is its own E.
-    /// Fixed PCI-E / USB SSDs must not be folded into D.
-    static func barDiskBits(_ disks: [DiskVolume]) -> [(letter: String, pct: Int, tone: Tone)] {
+    /// D is the hottest visible internal / system volume. E0–E3 are the smallest mounted externals.
+    static func barDiskBits(
+        _ disks: [DiskVolume], hiddenDisks: [DiskVolume] = []
+    ) -> [(letter: String, pct: Int, tone: Tone)] {
         var bits: [(letter: String, pct: Int, tone: Tone)] = []
         if let sys = disks.filter({ $0.kind != .external }).max(by: { $0.usedPct < $1.usedPct }) {
             bits.append(("D", Int(sys.usedPct.rounded()), sys.tone))
         }
-        let ext = disks.filter { $0.kind == .external }.sorted { $0.usedPct > $1.usedPct }
-        for disk in ext.prefix(4) {
-            bits.append(("E", Int(disk.usedPct.rounded()), disk.tone))
+        let hiddenIDs = Set(hiddenDisks.map(\.id))
+        let externals = DiskVolume.numberedExternals(in: disks + hiddenDisks)
+        for (disk, letter) in externals.prefix(4) where !hiddenIDs.contains(disk.id) {
+            bits.append((letter, Int(disk.usedPct.rounded()), disk.tone))
         }
         return bits
     }
