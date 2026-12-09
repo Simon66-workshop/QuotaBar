@@ -48,6 +48,7 @@ final class UsageStore: ObservableObject {
     private var watchDebounce: DispatchWorkItem?
     private var disksPrimed = false
     private var refreshRunning = false
+    private var googleRefreshRunning = false
     private var liveIO = false
     private var lastCapacityTick = Date.distantPast
     private var forceDiskTick = false
@@ -379,8 +380,9 @@ final class UsageStore: ObservableObject {
             refreshRunning = false
             lastRefreshAt = Date()
         }
-        let loaded = await UsageSources.loadAll()
-        let next = Snapshot.assemble(loaded, fetchedAt: Date())
+        startGoogleRefresh()
+        let loaded = await UsageSources.loadNonGoogle()
+        let next = Snapshot.assemble(loaded + [snap[.google]], fetchedAt: Date())
         snap = next
         requestPanelRelayout()
         if liveIO { forceDiskTick = true }
@@ -389,6 +391,20 @@ final class UsageStore: ObservableObject {
         if refreshQueued {
             refreshQueued = false
             Task { await self.refresh() }
+        }
+    }
+
+    private func startGoogleRefresh() {
+        guard !googleRefreshRunning, let source = UsageSources.source(for: .google) else { return }
+        googleRefreshRunning = true
+        Task { [weak self] in
+            let lane = await source.load()
+            guard let self else { return }
+            // Keep the slot through publication so another GO query cannot overtake this result.
+            defer { self.googleRefreshRunning = false }
+            self.snap.update(lane)
+            self.requestPanelRelayout()
+            self.notifyIfNeeded(self.snap)
         }
     }
 
