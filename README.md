@@ -1,4 +1,4 @@
-# QuotaBar 1.8.30
+# QuotaBar 1.8.31
 
 Mac menu bar extra for live usage. **G** is the shared weekly pool (X Subscription Super: Grok, Cursor, and Grok Bot). **GO** is Google Gemini model quota from the official Antigravity CLI. The bar also shows ChatGPT / Codex, Claude, local and external disks, RAM, and CPU.
 
@@ -29,7 +29,7 @@ Cursor and Grok Bot are not separate bar, tooltip, or panel items.
 - **Left-click** the bar → glass panel (details, connect, hide disks)
 - **Right-click** the bar → short native menu (refresh / copy / alerts / quit)
 
-The panel header should say **v1.8.30** (build **42**). For the local CPU review, use the separate compile-only candidate.
+The panel header should say **v1.8.31** (build **43**). For the local CPU review, use the separate compile-only candidate.
 
 Later launches: just double-click `Start QuotaBar.command` again.
 
@@ -50,6 +50,10 @@ If Claude stays under Connect, open Claude Desktop while signed in, then click R
 Plug in a USB / Thunderbolt disk and it appears in the panel; eject it and it disappears. Hide Time Machine or VM disks from the panel — they stay off the bar until you Show them again.
 
 The bar marks high utilization in orange or red (85%+ services, 90%+ disks / RAM, and sustained 90%+ CPU).
+
+## 1.8.31 — GO fix for new agy output
+
+Antigravity buckets with valid quota figures can omit the reset time. QuotaBar shows **reset time not provided** for missing, null, or malformed resets. GO refreshes independently, so Grok, Claude, and Codex publish as soon as their fetches finish. The previous GO figures stay visible while its query runs.
 
 ## 1.8.30 — External disk numbers
 
@@ -73,15 +77,15 @@ The only GO source is the [official Antigravity model quota command](https://ant
 "/Volumes/2T扩展盘/Agent文件/gemini-cli/antigravity/bin/agy" -p "/usage" --output-format json
 ```
 
-This Mini1 path is intentionally absolute; no PATH search or alternate provider is used. QuotaBar invokes it without a shell, with closed stdin and discarded stderr, from `/` (not a project directory). QuotaBar enforces the 65-second deadline in the parent without adding CLI arguments. The child inherits only allowlisted inputs for the existing local session, CLI runtime (including any existing auto-update opt-out), and proxy. API keys, the [ADC selector](https://antigravity.google/docs/enterprise/#setting-up-application-default-credentials-adc) `AGY_ADC_AUTH`, Google Cloud credential/project/location overrides, and other environment variables are not inherited. The parent environment and the wrapper's process-level proxy are unchanged; no system proxy, network, timezone, or login setting is changed. No extra dependencies are required.
+This Mini1 path is intentionally absolute; no PATH search or alternate provider is used. QuotaBar invokes it without a shell, with closed stdin and discarded stderr, from `/` (not a project directory). QuotaBar enforces the 30-second deadline in the parent without adding CLI arguments. The child inherits only allowlisted inputs for the existing local session, CLI runtime (including any existing auto-update opt-out), and proxy. API keys, the [ADC selector](https://antigravity.google/docs/enterprise/#setting-up-application-default-credentials-adc) `AGY_ADC_AUTH`, Google Cloud credential/project/location overrides, and other environment variables are not inherited. The parent environment and the wrapper's process-level proxy are unchanged; no system proxy, network, timezone, or login setting is changed. No extra dependencies are required.
 
 - The official value is `remaining_fraction` (0–1). Each bucket's **used % = 100 × (1 − remaining_fraction)**, rounded to the nearest whole percent for display. **Left** is its complementary remaining percentage. GO follows existing service colors: orange at 85% used, red at 95% used.
 - **GO** shows distinct **5h** and **W** used figures, independently colored. Each comes from the corresponding `window: "5h"` or `window: "weekly"` bucket in **Gemini Models**. GO never shows a blended value or borrows a number from any other window or group. A missing or ambiguous period shows a dash without hiding a valid other period.
 - The panel puts **Current usage (5h)** above **Weekly limit** for each group. Each supplied row has its own labeled **used** and **left** percentages and reset; a missing row says **Not provided**, without a number or reset. UTC `reset_time` is shown as local date and time with timezone; the machine timezone is unchanged. Hover a row for its official name and bucket ID. The tooltip and copied summary show the same details; additional official buckets remain separately labeled.
 - **Gemini 4 Argon** stays separate. When it returns only weekly, its current row says **Not provided**. If a named group returns an empty bucket array, both rows say **Not provided**, without affecting valid figures from other groups. **Claude and GPT models** is explicitly Antigravity-only, never Claude AC/AT/AF or Codex O. Neither group drives GO. Group descriptions are available on hover; quota for individual models is not invented.
 - `/credits`, AI Studio / API-key billing, token totals, human-readable `response`, and raw request counters are **not** used to calculate GO.
-- Missing CLI, process failure, a 65-second outer timeout, non-`SUCCESS`, missing/invalid `command.data.groups`, invalid fractions/reset times, or duplicate identities show both GO periods as dashes and the panel as **Unavailable**, not 0% or cached success. If other groups are valid but Gemini Models has no unambiguous 5h/weekly window, the other groups remain visible. No login form or automatic OAuth flow is added. Restore the existing CLI/session separately, then click **Refresh**.
-- GO shares the existing 90-second service refresh and single-flight refresh queue. Output is memory-only, capped at 1 MiB; raw stdout/stderr and credentials are never logged or persisted by this feature. Existing Claude, Codex, Grok shared-pool, disk, and RAM logic remains intact.
+- Missing CLI, process failure, timeout, non-`SUCCESS`, missing/invalid `command.data.groups`, invalid fractions, or duplicate identities show both GO periods as dashes and the panel as **Unavailable**. If other groups are valid but Gemini Models has no unambiguous 5h/weekly window, the other groups remain visible. No login form or automatic OAuth flow is added. Restore the existing CLI/session separately, then click **Refresh**.
+- GO runs on the existing 90-second service refresh cadence with at most one GO query running at a time. Output is memory-only and capped at 1 MiB. Raw stdout/stderr and credentials are never logged or persisted by this feature.
 
 ### Local verification / candidate only (no install or launch)
 

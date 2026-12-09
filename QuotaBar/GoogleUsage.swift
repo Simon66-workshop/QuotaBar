@@ -42,7 +42,7 @@ enum GoogleUsage {
     static func run(
         executablePath: String = executable,
         commandArguments: [String] = arguments,
-        timeout: TimeInterval = 65,
+        timeout: TimeInterval = 30,
         outputLimit: Int = 1_048_576,
         environment: [String: String]? = nil
     ) -> CommandResult {
@@ -149,13 +149,14 @@ enum GoogleUsage {
                   groupNames.insert(group.name).inserted else { return unavailable }
             var buckets: [GoogleQuotaBucket] = []
             for bucket in group.buckets {
-                guard !bucket.id.isEmpty, !bucket.name.isEmpty, !bucket.window.isEmpty,
+                guard !bucket.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                      !bucket.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                      !bucket.window.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                       bucketIDs.insert(bucket.id).inserted,
-                      bucket.remaining_fraction.isFinite, (0...1).contains(bucket.remaining_fraction),
-                      let reset = resetDate(bucket.reset_time) else { return unavailable }
+                      bucket.remainingFraction.isFinite, (0...1).contains(bucket.remainingFraction) else { return unavailable }
                 buckets.append(GoogleQuotaBucket(
                     id: bucket.id, name: bucket.name, window: bucket.window,
-                    remainingFraction: bucket.remaining_fraction, resetTime: reset
+                    remainingFraction: bucket.remainingFraction, resetTime: bucket.resetTime
                 ))
             }
             groups.append(GoogleQuotaGroup(name: group.name, description: group.description ?? "", buckets: buckets))
@@ -199,7 +200,24 @@ enum GoogleUsage {
         var id: String
         var name: String
         var window: String
-        var remaining_fraction: Double
-        var reset_time: String
+        var remainingFraction: Double
+        var resetTime: Date?
+
+        enum CodingKeys: String, CodingKey {
+            case id, name, window
+            case remainingFraction = "remaining_fraction"
+            case resetTime = "reset_time"
+        }
+
+        init(from decoder: Decoder) throws {
+            let fields = try decoder.container(keyedBy: CodingKeys.self)
+            id = try fields.decode(String.self, forKey: .id)
+            name = try fields.decode(String.self, forKey: .name)
+            window = try fields.decode(String.self, forKey: .window)
+            remainingFraction = try fields.decode(Double.self, forKey: .remainingFraction)
+            // The quota is usable even when agy does not supply a valid reset timestamp.
+            let reset = try? fields.decode(String.self, forKey: .resetTime)
+            resetTime = reset.flatMap(GoogleUsage.resetDate)
+        }
     }
 }

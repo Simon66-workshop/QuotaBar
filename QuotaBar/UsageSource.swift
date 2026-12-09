@@ -9,7 +9,7 @@ import Foundation
 /// 3. Paste / device-login form: set `connectTitle` and add a branch in
 ///    `ConnectCell`. Local-file sources (Cursor, Codex) leave `connectTitle` nil.
 ///
-/// `UsageStore.refresh()` walks `all`. Cursor and Grok Bot are not listed:
+/// `UsageStore` refreshes Google independently of the other listed sources. Cursor and Grok Bot are not listed:
 /// they share the Grok weekly pool, so G is the only figure for that pool.
 /// Do not add another ad-hoc fetch.
 protocol UsageSource: Sendable {
@@ -43,9 +43,9 @@ enum UsageSources {
         .empty(key, sub: source(for: key)?.emptySub ?? "not connected")
     }
 
-    static func loadAll() async -> [Lane] {
+    static func loadNonGoogle() async -> [Lane] {
         await withTaskGroup(of: Lane.self) { group in
-            for src in all {
+            for src in all where src.key != .google {
                 group.addTask { await src.load() }
             }
             var rows: [Lane] = []

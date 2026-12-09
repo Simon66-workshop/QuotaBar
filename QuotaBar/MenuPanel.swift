@@ -104,7 +104,7 @@ struct MenuPanel: View {
                 Text("QuotaBar")
                     .font(.system(size: 15, weight: .semibold))
                 Spacer()
-                Text("v1.8.30")
+                Text("v1.8.31")
                     .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(.tertiary)
             }

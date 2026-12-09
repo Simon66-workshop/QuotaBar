@@ -176,7 +176,7 @@ struct GoogleQuotaBucket: Identifiable {
     var name: String
     var window: String
     var remainingFraction: Double
-    var resetTime: Date
+    var resetTime: Date?
 
     var usedPct: Double { (1 - remainingFraction) * 100 }
     var shownUsedPct: Int { Int(usedPct.rounded()) }
@@ -189,6 +189,7 @@ struct GoogleQuotaBucket: Identifiable {
     }
 
     func resetLabel(timeZone: TimeZone = .current) -> String {
+        guard let resetTime else { return "reset time not provided" }
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = timeZone
@@ -450,6 +451,10 @@ struct Snapshot {
 
     subscript(_ key: LaneKey) -> Lane {
         byKey[key] ?? UsageSources.emptyLane(key)
+    }
+
+    mutating func update(_ lane: Lane) {
+        byKey[lane.key] = lane
     }
 
     var lanes: [Lane] { LaneKey.allCases.map { self[$0] } }

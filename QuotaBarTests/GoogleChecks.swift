@@ -1,8 +1,8 @@
 import Foundation
 
 func runGoogleChecks() {
-    let path = CommandLine.arguments[1]
-    guard let fixture = try? Data(contentsOf: URL(fileURLWithPath: path)),
+    let fixtureURL = URL(fileURLWithPath: CommandLine.arguments[1])
+    guard let fixture = try? Data(contentsOf: fixtureURL),
           let root = try? JSONSerialization.jsonObject(with: fixture) as? [String: Any] else {
         check(false, "synthetic Google fixture loads")
         return
@@ -59,6 +59,22 @@ func runGoogleChecks() {
 
     func googleTokens(_ lane: Lane) -> [Snapshot.BarToken] {
         Snapshot.assemble([lane]).barGroups(disks: []).first ?? []
+    }
+    let newFixtureURL = fixtureURL.deletingLastPathComponent().appendingPathComponent("google-usage-new-agy-20261208.json")
+    if let newFixture = try? Data(contentsOf: newFixtureURL) {
+        let newLane = GoogleUsage.parse(newFixture)
+        check(newLane.tone == .ok && googleTokens(newLane).map(\.text) == ["GO 5h:0", "W:9"],
+              "new agy fixture preserves both Gemini Models figures")
+        let thirdParty = newLane.googleGroups.first { $0.name == "Claude and GPT models" }
+        check(thirdParty?.buckets.map(\.id) == ["3p-weekly", "3p-5h"]
+              && thirdParty?.buckets.allSatisfy { $0.resetTime == nil && $0.resetLabel() == "reset time not provided" } == true,
+              "third-party buckets stay visible with unknown resets")
+        let newSummary = newLane.googleSummaryLines.joined(separator: "\n")
+        check(newSummary.contains("[3p-5h] · 0% used / 100% left · 5h · reset time not provided")
+              && newSummary.contains("[3p-weekly] · 0% used / 100% left · weekly · reset time not provided"),
+              "copy and tooltip describe both missing third-party resets")
+    } else {
+        check(false, "new agy fixture loads")
     }
     let argonEmpty = changingGroups { $0[2]["buckets"] = [] }
     check(argonEmpty.tone == .ok && googleTokens(argonEmpty) == googleTokens(lane),
@@ -124,6 +140,11 @@ func runGoogleChecks() {
     for (key, value) in [("status", "FAILURE"), ("command", "wrong type")] {
         unknown(changed { $0[key] = value }, key)
     }
+    unknown(changed { json in
+        var command = json["command"] as! [String: Any]
+        command["name"] = "credits"
+        json["command"] = command
+    }, "wrong command with valid quota data")
     unknown(changed { $0["command"] = ["name": "credits", "data": ["remaining_credits": 100]] }, "credits payload")
     unknown(changed { $0["command"] = ["name": "usage", "data": [:]] }, "missing groups")
     unknown(changed { $0["command"] = ["name": "usage", "data": ["groups": NSNull()]] }, "null groups")
@@ -146,10 +167,21 @@ func runGoogleChecks() {
     unknown(changed {
         $0["command"] = ["name": "usage", "data": ["groups": [["name": "Gemini Models", "buckets": [["id": "gemini-weekly", "name": "Requests", "window": "weekly", "request_count": 10, "reset_time": "2026-11-26T06:01:14Z"]]]]]]
     }, "raw request counters")
-    unknown(changingBucket("reset_time", "not-a-time"), "invalid reset")
-    unknown(changingBucket("reset_time", nil), "missing reset")
+    for (label, value) in [("invalid", "not-a-time"), ("wrong-type", 1), ("missing", nil), ("null", NSNull())] as [(String, Any?)] {
+        let unknownReset = changingBucket("reset_time", value)
+        let weekly = unknownReset.googleMenuGroup?.bucket(for: .weekly)
+        check(unknownReset.tone == .ok && googleTokens(unknownReset) == googleTokens(lane),
+              "\(label) reset preserves valid GO figures")
+        check(weekly?.resetTime == nil && weekly?.resetLabel() == "reset time not provided"
+              && unknownReset.googleMenuGroup?.bucket(for: .current)?.resetTime == currentBucket?.resetTime,
+              "\(label) reset is unknown only on that bucket")
+    }
     unknown(changingBucket("id", ""), "missing identity")
-    check(changingBucket("reset_time", "2026-11-26T01:01:14.123-05:00").tone != .error, "fractional offset timestamp accepted")
+    for field in ["id", "name", "window"] {
+        unknown(changingBucket(field, " \n"), "blank bucket \(field)")
+    }
+    let fractional = changingBucket("reset_time", "2026-11-26T01:01:14.123-05:00")
+    check(fractional.googleMenuGroup?.bucket(for: .weekly)?.resetTime != nil, "fractional offset timestamp accepted")
     unknown(GoogleUsage.parse(Data("not JSON".utf8)), "invalid JSON")
     unknown(GoogleUsage.parse(fixture.prefix(100)), "truncated JSON")
     unknown(GoogleUsage.lane(from: .unavailable("timed out")), "process failure replaces any old result")
