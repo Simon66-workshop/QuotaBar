@@ -104,7 +104,7 @@ struct MenuPanel: View {
                 Text("QuotaBar")
                     .font(.system(size: 15, weight: .semibold))
                 Spacer()
-                Text("v1.8.31")
+                Text("v1.8.32")
                     .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(.tertiary)
             }
@@ -523,8 +523,8 @@ private struct GoogleQuotaTable: View {
                 Text("Google / Antigravity")
                     .font(.system(size: 12, weight: .medium))
             }
-            if lane.tone == .error {
-                Text(lane.sub)
+            if let note = lane.googleStaleNote ?? (lane.tone == .error ? lane.sub : nil) {
+                Text(note)
                     .font(.system(size: 10))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -563,7 +563,8 @@ private struct GoogleQuotaTable: View {
     }
 
     private func quotaRow(_ title: String, bucket: GoogleQuotaBucket?, unavailable: String = "") -> some View {
-        GridRow {
+        let tone = bucket.map { lane.isGoogleStale ? Tone.ok : $0.tone }
+        return GridRow {
             VStack(alignment: .leading, spacing: 1) {
                 Text(title)
                     .font(.system(size: 11))
@@ -576,10 +577,10 @@ private struct GoogleQuotaTable: View {
             .help(bucket.map { "\($0.name) [\($0.id)]" } ?? unavailable)
             Text(bucket.map { "\($0.shownUsedPct)% used" } ?? "—")
                 .font(.system(size: 11, weight: .medium).monospacedDigit())
-                .foregroundStyle(bucket.map { toneColor($0.tone) } ?? Color.secondary)
+                .foregroundStyle(tone.map(toneColor) ?? Color.secondary)
                 .frame(width: 72, alignment: .trailing)
-            if let bucket {
-                Meter(value: bucket.usedPct, tone: bucket.tone)
+            if let bucket, let tone {
+                Meter(value: bucket.usedPct, tone: tone)
             } else {
                 Color.clear.frame(width: Col.bar, height: 5)
             }
