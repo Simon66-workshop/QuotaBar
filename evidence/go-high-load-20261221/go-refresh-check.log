@@ -1,0 +1,64 @@
+/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk/usr/include/sys/sysctl.h:802:9: warning: could not load macro '_SwiftifyImport'; this may cause errors down the line
+800 | int     sysctl(int *, u_int, void *__sized_by(*oldlenp), size_t *oldlenp,
+801 |     void *__sized_by(newlen), size_t newlen);
+802 | int     sysctlbyname(const char *, void *__sized_by(*oldlenp), size_t *oldlenp,
+    |         `- warning: could not load macro '_SwiftifyImport'; this may cause errors down the line
+803 |     void *__sized_by(newlen), size_t newlen);
+804 | int     sysctlnametomib(const char *, int *__counted_by(*sizep), size_t *sizep);
+
+QuotaBar/UsageClient.swift:299:29: warning: instance method 'lock' is unavailable from asynchronous contexts; Use async-safe scoped locking instead; this is an error in the Swift 6 language mode
+ 297 | 
+ 298 |     private static func desktopIdentity(cookie: String, hint: String?) async -> DesktopIdentity? {
+ 299 |         desktopIdentityLock.lock()
+     |                             `- warning: instance method 'lock' is unavailable from asynchronous contexts; Use async-safe scoped locking instead; this is an error in the Swift 6 language mode
+ 300 |         if let cached = desktopIdentityCache,
+ 301 |            cached.hint == hint,
+
+/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk/System/Library/Frameworks/Foundation.framework/Headers/NSLock.h:13:1: note: 'lock()' declared here
+11 | @protocol NSLocking
+12 | 
+13 | - (void)lock NS_SWIFT_UNAVAILABLE_FROM_ASYNC("Use async-safe scoped locking instead");
+   | `- note: 'lock()' declared here
+14 | 
+15 | - (void)unlock NS_SWIFT_UNAVAILABLE_FROM_ASYNC("Use async-safe scoped locking instead");
+
+QuotaBar/UsageClient.swift:305:33: warning: instance method 'unlock' is unavailable from asynchronous contexts; Use async-safe scoped locking instead; this is an error in the Swift 6 language mode
+ 303 |         {
+ 304 |             let identity = cached.identity
+ 305 |             desktopIdentityLock.unlock()
+     |                                 `- warning: instance method 'unlock' is unavailable from asynchronous contexts; Use async-safe scoped locking instead; this is an error in the Swift 6 language mode
+ 306 |             return identity
+ 307 |         }
+
+/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk/System/Library/Frameworks/Foundation.framework/Headers/NSLock.h:15:1: note: 'unlock()' declared here
+13 | - (void)lock NS_SWIFT_UNAVAILABLE_FROM_ASYNC("Use async-safe scoped locking instead");
+14 | 
+15 | - (void)unlock NS_SWIFT_UNAVAILABLE_FROM_ASYNC("Use async-safe scoped locking instead");
+   | `- note: 'unlock()' declared here
+16 | 
+17 | @end
+
+QuotaBar/UsageClient.swift:308:29: warning: instance method 'unlock' is unavailable from asynchronous contexts; Use async-safe scoped locking instead; this is an error in the Swift 6 language mode
+ 306 |             return identity
+ 307 |         }
+ 308 |         desktopIdentityLock.unlock()
+     |                             `- warning: instance method 'unlock' is unavailable from asynchronous contexts; Use async-safe scoped locking instead; this is an error in the Swift 6 language mode
+ 309 |         if let found = await bootstrapIdentity(cookie: cookie, hint: hint) {
+ 310 |             rememberDesktopIdentity(found, hint: hint)
+
+/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk/System/Library/Frameworks/Foundation.framework/Headers/NSLock.h:15:1: note: 'unlock()' declared here
+13 | - (void)lock NS_SWIFT_UNAVAILABLE_FROM_ASYNC("Use async-safe scoped locking instead");
+14 | 
+15 | - (void)unlock NS_SWIFT_UNAVAILABLE_FROM_ASYNC("Use async-safe scoped locking instead");
+   | `- note: 'unlock()' declared here
+16 | 
+17 | @end
+
+/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk/usr/include/sys/sysctl.h:800:9: warning: could not load macro '_SwiftifyImport'; this may cause errors down the line
+798 | 
+799 | __BEGIN_DECLS
+800 | int     sysctl(int *, u_int, void *__sized_by(*oldlenp), size_t *oldlenp,
+    |         `- warning: could not load macro '_SwiftifyImport'; this may cause errors down the line
+801 |     void *__sized_by(newlen), size_t newlen);
+802 | int     sysctlbyname(const char *, void *__sized_by(*oldlenp), size_t *oldlenp,
+ok 3 GO refresh checks

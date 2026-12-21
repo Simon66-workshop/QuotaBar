@@ -1,0 +1,568 @@
+diff --git a/Install.txt b/Install.txt
+index 7cbb813..f4d32dd 100644
+--- a/Install.txt
++++ b/Install.txt
+@@ -7,5 +7,5 @@ Then the menu bar shows connected services, Google quota (or GO —), disks, RAM
+ G shared Grok / Cursor / Bot weekly pool · O Codex · AC / AT / AF Claude
+ GO Google / Antigravity Gemini Models used % · D fullest internal disk · E0, E1, … external disks by total capacity, largest first · M RAM · CPU utilization
+ The Disks panel shows each external number, volume name, and total capacity.
+-Panel header shows v1.8.31 (build 43). See README for GO and CPU details.
++Panel header shows v1.8.32 (build 44). See README for GO and CPU details.
+ For the local CPU review, use the separate compile-only candidate.
+diff --git a/QuotaBar.xcodeproj/project.pbxproj b/QuotaBar.xcodeproj/project.pbxproj
+index 8c73701..39ba0ef 100644
+--- a/QuotaBar.xcodeproj/project.pbxproj
++++ b/QuotaBar.xcodeproj/project.pbxproj
+@@ -178,7 +178,7 @@
+ 				CODE_SIGN_IDENTITY = "-";
+ 				CODE_SIGN_STYLE = Automatic;
+ 				COMBINE_HIDPI_IMAGES = YES;
+-				CURRENT_PROJECT_VERSION = 43;
++				CURRENT_PROJECT_VERSION = 44;
+ 				ENABLE_HARDENED_RUNTIME = YES;
+ 				GENERATE_INFOPLIST_FILE = YES;
+ 				INFOPLIST_FILE = QuotaBar/Info.plist;
+@@ -190,7 +190,7 @@
+ 					"@executable_path/../Frameworks",
+ 				);
+ 				MACOSX_DEPLOYMENT_TARGET = 14.0;
+-				MARKETING_VERSION = 1.8.31;
++				MARKETING_VERSION = 1.8.32;
+ 				OTHER_LDFLAGS = "-lsqlite3";
+ 				PRODUCT_BUNDLE_IDENTIFIER = app.quotabar.mac;
+ 				PRODUCT_NAME = "$(TARGET_NAME)";
+@@ -208,7 +208,7 @@
+ 				CODE_SIGN_IDENTITY = "-";
+ 				CODE_SIGN_STYLE = Automatic;
+ 				COMBINE_HIDPI_IMAGES = YES;
+-				CURRENT_PROJECT_VERSION = 43;
++				CURRENT_PROJECT_VERSION = 44;
+ 				ENABLE_HARDENED_RUNTIME = YES;
+ 				GENERATE_INFOPLIST_FILE = YES;
+ 				INFOPLIST_FILE = QuotaBar/Info.plist;
+@@ -220,7 +220,7 @@
+ 					"@executable_path/../Frameworks",
+ 				);
+ 				MACOSX_DEPLOYMENT_TARGET = 14.0;
+-				MARKETING_VERSION = 1.8.31;
++				MARKETING_VERSION = 1.8.32;
+ 				OTHER_LDFLAGS = "-lsqlite3";
+ 				PRODUCT_BUNDLE_IDENTIFIER = app.quotabar.mac;
+ 				PRODUCT_NAME = "$(TARGET_NAME)";
+diff --git a/QuotaBar/GoogleUsage.swift b/QuotaBar/GoogleUsage.swift
+index 62fbba4..eda9fa0 100644
+--- a/QuotaBar/GoogleUsage.swift
++++ b/QuotaBar/GoogleUsage.swift
+@@ -10,6 +10,7 @@ import Foundation
+ enum GoogleUsage {
+     static let executable = "/Volumes/2T扩展盘/Agent文件/gemini-cli/antigravity/bin/agy"
+     static let arguments = ["-p", "/usage", "--output-format", "json"]
++    static let timeout: TimeInterval = 120
+ 
+     private static let inheritedEnvironmentKeys = [
+         "HOME", "USER", "LOGNAME",
+@@ -19,7 +20,7 @@ enum GoogleUsage {
+     ]
+ 
+     static func fetch() async -> Lane {
+-        await Task.detached(priority: .utility) {
++        await Task.detached(priority: .userInitiated) {
+             lane(from: run())
+         }.value
+     }
+@@ -42,7 +43,7 @@ enum GoogleUsage {
+     static func run(
+         executablePath: String = executable,
+         commandArguments: [String] = arguments,
+-        timeout: TimeInterval = 30,
++        timeout: TimeInterval = GoogleUsage.timeout,
+         outputLimit: Int = 1_048_576,
+         environment: [String: String]? = nil
+     ) -> CommandResult {
+@@ -50,6 +51,9 @@ enum GoogleUsage {
+             return .unavailable("Antigravity CLI not found; Refresh after it is restored")
+         }
+         let process = Process()
++        #if os(macOS)
++        process.qualityOfService = .userInitiated
++        #endif
+         let pipe = Pipe()
+         process.executableURL = URL(fileURLWithPath: executablePath)
+         process.arguments = commandArguments
+diff --git a/QuotaBar/Info.plist b/QuotaBar/Info.plist
+index d2e13e8..20361b9 100644
+--- a/QuotaBar/Info.plist
++++ b/QuotaBar/Info.plist
+@@ -17,9 +17,9 @@
+ 	<key>CFBundlePackageType</key>
+ 	<string>APPL</string>
+ 	<key>CFBundleShortVersionString</key>
+-	<string>1.8.31</string>
++	<string>1.8.32</string>
+ 	<key>CFBundleVersion</key>
+-	<string>43</string>
++	<string>44</string>
+ 	<key>LSApplicationCategoryType</key>
+ 	<string>public.app-category.utilities</string>
+ 	<key>LSMinimumSystemVersion</key>
+diff --git a/QuotaBar/MenuPanel.swift b/QuotaBar/MenuPanel.swift
+index b725873..3f9edca 100644
+--- a/QuotaBar/MenuPanel.swift
++++ b/QuotaBar/MenuPanel.swift
+@@ -104,7 +104,7 @@ struct MenuPanel: View {
+                 Text("QuotaBar")
+                     .font(.system(size: 15, weight: .semibold))
+                 Spacer()
+-                Text("v1.8.31")
++                Text("v1.8.32")
+                     .font(.system(size: 10, weight: .medium))
+                     .foregroundStyle(.tertiary)
+             }
+@@ -523,8 +523,8 @@ private struct GoogleQuotaTable: View {
+                 Text("Google / Antigravity")
+                     .font(.system(size: 12, weight: .medium))
+             }
+-            if lane.tone == .error {
+-                Text(lane.sub)
++            if let note = lane.googleStaleNote ?? (lane.tone == .error ? lane.sub : nil) {
++                Text(note)
+                     .font(.system(size: 10))
+                     .foregroundStyle(.secondary)
+                     .fixedSize(horizontal: false, vertical: true)
+@@ -563,7 +563,8 @@ private struct GoogleQuotaTable: View {
+     }
+ 
+     private func quotaRow(_ title: String, bucket: GoogleQuotaBucket?, unavailable: String = "") -> some View {
+-        GridRow {
++        let tone = bucket.map { lane.isGoogleStale ? Tone.ok : $0.tone }
++        return GridRow {
+             VStack(alignment: .leading, spacing: 1) {
+                 Text(title)
+                     .font(.system(size: 11))
+@@ -576,10 +577,10 @@ private struct GoogleQuotaTable: View {
+             .help(bucket.map { "\($0.name) [\($0.id)]" } ?? unavailable)
+             Text(bucket.map { "\($0.shownUsedPct)% used" } ?? "—")
+                 .font(.system(size: 11, weight: .medium).monospacedDigit())
+-                .foregroundStyle(bucket.map { toneColor($0.tone) } ?? Color.secondary)
++                .foregroundStyle(tone.map(toneColor) ?? Color.secondary)
+                 .frame(width: 72, alignment: .trailing)
+-            if let bucket {
+-                Meter(value: bucket.usedPct, tone: bucket.tone)
++            if let bucket, let tone {
++                Meter(value: bucket.usedPct, tone: tone)
+             } else {
+                 Color.clear.frame(width: Col.bar, height: 5)
+             }
+diff --git a/QuotaBar/Models.swift b/QuotaBar/Models.swift
+index 9f63cfb..519b2e4 100644
+--- a/QuotaBar/Models.swift
++++ b/QuotaBar/Models.swift
+@@ -84,6 +84,16 @@ struct Lane: Identifiable {
+     var window: String
+     /// Official Antigravity groups. Kept separate from Claude's marked figures.
+     var googleGroups: [GoogleQuotaGroup] = []
++    var googleLastSuccessAt: Date?
++    var googleRefreshFailure: String?
++
++    var isGoogleStale: Bool { googleRefreshFailure != nil }
++
++    var googleStaleNote: String? {
++        guard let googleLastSuccessAt, let googleRefreshFailure else { return nil }
++        let lastSuccess = googleLastSuccessAt.formatted(date: .abbreviated, time: .shortened)
++        return "Stale · last successful update \(lastSuccess) · refresh failed: \(googleRefreshFailure)"
++    }
+ 
+     var googleMenuGroup: GoogleQuotaGroup? {
+         googleGroups.first { $0.name == "Gemini Models" }
+@@ -98,6 +108,7 @@ struct Lane: Identifiable {
+     var googleSummaryLines: [String] {
+         guard key == .google else { return [] }
+         var lines = ["GO Google / Antigravity · \(sub)"]
++        if let googleStaleNote { lines.append(googleStaleNote) }
+         for group in googleDisplayGroups {
+             lines.append("Antigravity · \(group.name)\(group.name == "Claude and GPT models" ? " (not Claude AC/AT/AF or Codex O)" : "")")
+             for period in GoogleQuotaPeriod.allCases {
+@@ -457,6 +468,21 @@ struct Snapshot {
+         byKey[lane.key] = lane
+     }
+ 
++    mutating func updateGoogle(_ result: Lane, at date: Date = Date()) {
++        var lane = result
++        if result.tone == .error {
++            let previous = self[.google]
++            if previous.googleLastSuccessAt != nil {
++                lane = previous
++                lane.googleRefreshFailure = result.sub
++            }
++        } else {
++            lane.googleLastSuccessAt = date
++            lane.googleRefreshFailure = nil
++        }
++        update(lane)
++    }
++
+     var lanes: [Lane] { LaneKey.allCases.map { self[$0] } }
+     /// Menu bar lanes. Cursor and Grok Bot stay off; their pool is G.
+     var barLanes: [Lane] { lanes.filter { $0.showsOnBar && !$0.key.foldedIntoGrok } }
+@@ -513,7 +539,8 @@ struct Snapshot {
+                     let bucket = group?.bucket(for: period)
+                     let value = bucket.map { "\($0.shownUsedPct)" } ?? "—"
+                     let prefix = period == .current ? "GO " : ""
+-                    return BarToken(text: "\(prefix)\(period.barMark):\(value)", tone: bucket?.tone ?? .error)
++                    let tone = lane.isGoogleStale ? .ok : bucket?.tone ?? .error
++                    return BarToken(text: "\(prefix)\(period.barMark):\(value)", tone: tone)
+                 })
+                 continue
+             }
+diff --git a/QuotaBar/UsageStore.swift b/QuotaBar/UsageStore.swift
+index 2aae368..4af9dc6 100644
+--- a/QuotaBar/UsageStore.swift
++++ b/QuotaBar/UsageStore.swift
+@@ -95,6 +95,14 @@ final class UsageStore: ObservableObject {
+             }
+     }
+ 
++    #if QUOTABAR_COMPONENT_CHECK
++    init(offline: Void) {
++        launchAtLogin = false
++        notifyEnabled = false
++        ignoredIDs = []
++    }
++    #endif
++
+     func connectGrok(_ raw: String) async {
+         TokenReader.clearDeadRefresh()
+         guard TokenReader.savePasted(raw) else { return }
+@@ -316,7 +324,8 @@ final class UsageStore: ObservableObject {
+                 "\($0.id)|\($0.name)|\($0.window)|\($0.resetLabel())"
+             }.joined(separator: "/")
+         }.joined(separator: "/")
+-        return "\(lane.key.rawValue)|\(placement)|\(lane.sub)|\(lane.window)|\(details)|\(google)"
++        let note = lane.googleStaleNote ?? lane.sub
++        return "\(lane.key.rawValue)|\(placement)|\(note)|\(lane.window)|\(details)|\(google)"
+     }
+ 
+     func toggleInspect(_ disk: DiskVolume) {
+@@ -380,29 +389,35 @@ final class UsageStore: ObservableObject {
+             refreshRunning = false
+             lastRefreshAt = Date()
+         }
+-        startGoogleRefresh()
+-        let loaded = await UsageSources.loadNonGoogle()
+-        let next = Snapshot.assemble(loaded + [snap[.google]], fetchedAt: Date())
+-        snap = next
++        await refreshUsage(
++            loadGoogle: { await UsageSources.source(for: .google)?.load() ?? UsageSources.emptyLane(.google) },
++            loadNonGoogle: UsageSources.loadNonGoogle
++        )
+         requestPanelRelayout()
+         if liveIO { forceDiskTick = true }
+         tickDisks()
+-        notifyIfNeeded(next)
++        notifyIfNeeded(snap)
+         if refreshQueued {
+             refreshQueued = false
+             Task { await self.refresh() }
+         }
+     }
+ 
+-    private func startGoogleRefresh() {
+-        guard !googleRefreshRunning, let source = UsageSources.source(for: .google) else { return }
++    func refreshUsage(loadGoogle: @escaping () async -> Lane, loadNonGoogle: () async -> [Lane]) async {
++        startGoogleRefresh(loadGoogle: loadGoogle)
++        let loaded = await loadNonGoogle()
++        snap = Snapshot.assemble(loaded + [snap[.google]], fetchedAt: Date())
++    }
++
++    private func startGoogleRefresh(loadGoogle: @escaping () async -> Lane) {
++        guard !googleRefreshRunning else { return }
+         googleRefreshRunning = true
+         Task { [weak self] in
+-            let lane = await source.load()
++            let lane = await loadGoogle()
+             guard let self else { return }
+             // Keep the slot through publication so another GO query cannot overtake this result.
+             defer { self.googleRefreshRunning = false }
+-            self.snap.update(lane)
++            self.snap.updateGoogle(lane)
+             self.requestPanelRelayout()
+             self.notifyIfNeeded(self.snap)
+         }
+@@ -490,7 +505,7 @@ final class UsageStore: ObservableObject {
+ 
+     private func notifyIfNeeded(_ snap: Snapshot) {
+         guard notifyEnabled else { return }
+-        for lane in snap.lanes where !lane.key.foldedIntoGrok {
++        for lane in snap.lanes where !lane.key.foldedIntoGrok && !lane.isGoogleStale {
+             // Preserve one GO alert at the highest actual window's threshold;
+             // this is alert routing only, not a combined display value.
+             let googleAlertBucket = lane.googleMenuGroup.map { group in
+diff --git a/QuotaBarTests/GoogleCheck.swift b/QuotaBarTests/GoogleCheck.swift
+index 3397428..928d86b 100644
+--- a/QuotaBarTests/GoogleCheck.swift
++++ b/QuotaBarTests/GoogleCheck.swift
+@@ -1,13 +1,12 @@
+ import AppKit
+ import SwiftUI
+ 
+-/// Isolated smoke/render executable. Does NOT instantiate QuotaBarApp or
+-/// UsageStore: no status item, auth watchers, provider polling, notification prompt,
+-/// preferences writes, or installed-app interaction.
++/// Isolated smoke/render executable. The refresh check uses a store with fake
++/// providers and no timers, auth watchers, notification prompts, or status item.
+ @main
+ struct GoogleCheck {
+     @MainActor
+-    static func main() throws {
++    static func main() async throws {
+         if CommandLine.arguments.contains("--live") {
+             let lane = GoogleUsage.lane(from: GoogleUsage.run())
+             guard lane.tone != .error, let group = lane.googleMenuGroup else {
+@@ -25,6 +24,15 @@ struct GoogleCheck {
+         let fixtureURL = URL(fileURLWithPath: CommandLine.arguments[1])
+         let output = URL(fileURLWithPath: CommandLine.arguments[2], isDirectory: true)
+         let lane = GoogleUsage.parse(try Data(contentsOf: fixtureURL))
++        if CommandLine.arguments.contains("--refresh-offline") {
++            await checkIndependentRefresh(google: lane)
++            return
++        }
++        try render(lane: lane, output: output)
++    }
++
++    @MainActor
++    private static func render(lane: Lane, output: URL) throws {
+         precondition(lane.googleMenuGroup?.bucket(for: .current)?.shownUsedPct == 80)
+         precondition(lane.googleMenuGroup?.bucket(for: .weekly)?.shownUsedPct == 25)
+         precondition(lane.googleGroups.last?.bucket(for: .current) == nil)
+@@ -121,6 +129,44 @@ struct GoogleCheck {
+         print("COMPONENT_SCROLL=PASS · native usage band scrolled to bottom at 448×280 pt")
+     }
+ 
++    @MainActor
++    private static func checkIndependentRefresh(google: Lane) async {
++        let store = UsageStore(offline: ())
++        var googleCalls = 0
++        var pendingGoogle: CheckedContinuation<Lane, Never>?
++        let loadGoogle: () async -> Lane = {
++            googleCalls += 1
++            return await withCheckedContinuation { pendingGoogle = $0 }
++        }
++        let refresh = Task {
++            await store.refreshUsage(loadGoogle: loadGoogle) {
++                [.used(.grok, percent: 21, sub: "fixture"), .used(.gpt, percent: 15, sub: "fixture"),
++                 .used(.claude, percent: 82, sub: "fixture")]
++            }
++        }
++        let deadline = ProcessInfo.processInfo.systemUptime + 2
++        while (pendingGoogle == nil || store.snap[.claude].usedPct == nil),
++              ProcessInfo.processInfo.systemUptime < deadline {
++            try? await Task.sleep(for: .milliseconds(10))
++        }
++        precondition(pendingGoogle != nil && store.snap[.grok].usedPct == 21
++                     && store.snap[.gpt].usedPct == 15 && store.snap[.claude].usedPct == 82
++                     && store.snap[.google].googleLastSuccessAt == nil,
++                     "The other lanes must publish while GO is pending")
++        await refresh.value
++        await store.refreshUsage(loadGoogle: loadGoogle) { [.used(.grok, percent: 22, sub: "fixture")] }
++        pendingGoogle?.resume(returning: google)
++        let completionDeadline = ProcessInfo.processInfo.systemUptime + 2
++        while store.snap[.google].googleLastSuccessAt == nil,
++              ProcessInfo.processInfo.systemUptime < completionDeadline {
++            try? await Task.sleep(for: .milliseconds(10))
++        }
++        precondition(googleCalls == 1, "A repeated refresh must not start a second GO query")
++        precondition(store.snap[.grok].usedPct == 22 && store.snap[.google].googleLastSuccessAt != nil,
++                     "GO completion must preserve the latest other lanes")
++        print("ok 3 GO refresh checks")
++    }
++
+     @MainActor
+     private static func scrollView(in view: NSView) -> NSScrollView? {
+         if let scroll = view as? NSScrollView { return scroll }
+diff --git a/QuotaBarTests/GoogleChecks.swift b/QuotaBarTests/GoogleChecks.swift
+index df0160f..381e037 100644
+--- a/QuotaBarTests/GoogleChecks.swift
++++ b/QuotaBarTests/GoogleChecks.swift
+@@ -1,4 +1,13 @@
+ import Foundation
++#if os(macOS)
++import Darwin
++
++func reportGoogleChildPriority() {
++    let qos = qos_class_self()
++    let usesLowQoS = qos == QOS_CLASS_BACKGROUND || qos == QOS_CLASS_UTILITY
++    print("low-qos=\(usesLowQoS) nice=\(getpriority(PRIO_PROCESS, 0))")
++}
++#endif
+ 
+ func runGoogleChecks() {
+     let fixtureURL = URL(fileURLWithPath: CommandLine.arguments[1])
+@@ -184,7 +193,7 @@ func runGoogleChecks() {
+     check(fractional.googleMenuGroup?.bucket(for: .weekly)?.resetTime != nil, "fractional offset timestamp accepted")
+     unknown(GoogleUsage.parse(Data("not JSON".utf8)), "invalid JSON")
+     unknown(GoogleUsage.parse(fixture.prefix(100)), "truncated JSON")
+-    unknown(GoogleUsage.lane(from: .unavailable("timed out")), "process failure replaces any old result")
++    unknown(GoogleUsage.lane(from: .unavailable("timed out")), "process failure without retained data")
+ 
+     let preserved = Snapshot.assemble([
+         .used(.grok, percent: 21, sub: "shared"), .used(.gpt, percent: 15, sub: "cap"),
+@@ -199,17 +208,58 @@ func runGoogleChecks() {
+     check(GoogleUsage.executable == "/Volumes/2T扩展盘/Agent文件/gemini-cli/antigravity/bin/agy"
+           && GoogleUsage.arguments == ["-p", "/usage", "--output-format", "json"],
+           "production uses the exact authorized path and arguments")
++    check(GoogleUsage.timeout == 120, "default GO deadline is 120 seconds")
+ 
+     // Local fake executables only: no network, credential access, auth, or app launch.
+     let echo = GoogleUsage.run(executablePath: "/usr/bin/printf", commandArguments: ["%s", String(decoding: fixture, as: UTF8.self)])
+     check(googleTokens(GoogleUsage.lane(from: echo)) == googleTokens(lane), "process stdout parses both periods from official envelope")
+     unknown(GoogleUsage.lane(from: GoogleUsage.run(executablePath: "/nonexistent/agy")), "CLI absent")
+-    unknown(GoogleUsage.lane(from: GoogleUsage.run(executablePath: "/bin/sh", commandArguments: ["-c", "printf private-diagnostic >&2; exit 7"])), "nonzero exit, stderr discarded")
++    let failed = GoogleUsage.lane(from: GoogleUsage.run(executablePath: "/bin/sh", commandArguments: ["-c", "printf private-diagnostic >&2; exit 7"]))
++    unknown(failed, "nonzero exit, stderr discarded")
+     let start = ProcessInfo.processInfo.systemUptime
+-    unknown(GoogleUsage.lane(from: GoogleUsage.run(executablePath: "/bin/sh", commandArguments: ["-c", "trap '' TERM; while :; do :; done"], timeout: 0.15)), "timeout kills owned uncooperative child")
++    let timedOut = GoogleUsage.lane(from: GoogleUsage.run(executablePath: "/bin/sh", commandArguments: ["-c", "trap '' TERM; while :; do :; done"], timeout: 0.15))
++    unknown(timedOut, "timeout kills owned uncooperative child")
+     check(ProcessInfo.processInfo.systemUptime - start < 2, "timeout is wall-clock bounded")
+     unknown(GoogleUsage.lane(from: GoogleUsage.run(executablePath: "/usr/bin/yes", commandArguments: [], timeout: 2, outputLimit: 32_768)), "oversized stdout is bounded without deadlock")
+     unknown(GoogleUsage.lane(from: GoogleUsage.run(executablePath: "/bin/sh", commandArguments: ["-c", "exit 0"])), "empty stdout")
++
++    var snapshot = Snapshot.vacant
++    snapshot.updateGoogle(timedOut)
++    check(googleTokens(snapshot[.google]) == [.init(text: "GO 5h:—", tone: .error), .init(text: "W:—", tone: .error)]
++          && snapshot[.google].googleStaleNote == nil && snapshot[.google].sub.contains("timed out"),
++          "first timeout shows the original red unavailable periods")
++
++    let lastSuccess = Date(timeIntervalSince1970: 1_800_000_000)
++    let critical = changingBucket("remaining_fraction", 0.05)
++    snapshot.updateGoogle(critical, at: lastSuccess)
++    let retainedNumbers = [Snapshot.BarToken(text: "GO 5h:80", tone: .ok), .init(text: "W:95", tone: .ok)]
++    for failure in [failed, timedOut, GoogleUsage.parse(Data("not JSON".utf8))] {
++        snapshot.updateGoogle(failure, at: lastSuccess.addingTimeInterval(86_400))
++        let stale = snapshot[.google]
++        check(googleTokens(stale) == retainedNumbers && stale.isGoogleStale && stale.googleLastSuccessAt == lastSuccess,
++              "stale GO keeps even old critical quota numbers in neutral colors and keeps the original timestamp")
++        check(stale.googleSummaryLines.contains {
++            $0.contains("Stale") && $0.contains("last successful update") && $0.contains(failure.sub)
++        }, "tooltip and copy mark GO stale with the latest failure")
++    }
++    let recoveredAt = lastSuccess.addingTimeInterval(90_000)
++    snapshot.updateGoogle(GoogleUsage.lane(from: echo), at: recoveredAt)
++    check(googleTokens(snapshot[.google]) == googleTokens(lane) && !snapshot[.google].isGoogleStale
++          && snapshot[.google].googleStaleNote == nil && snapshot[.google].googleLastSuccessAt == recoveredAt,
++          "success replaces retained GO numbers and clears the stale indication")
++
++    #if os(macOS)
++    let priorityProbe = GoogleUsage.run(executablePath: CommandLine.arguments[0], commandArguments: ["--google-child-priority"])
++    if case .success(let data) = priorityProbe {
++        let priority = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
++        let parentNice = getpriority(PRIO_PROCESS, 0)
++        check(priority == "low-qos=false nice=\(parentNice)",
++              "GO child has no low QoS or extra niceness (parent nice=\(parentNice), child \(priority))")
++    } else {
++        check(false, "GO child priority probe ran")
++    }
++    #endif
++
+     let excluded = [
+         "GEMINI_API_KEY": "dummy", "GOOGLE_API_KEY": "dummy", "AGY_ADC_AUTH": "true",
+         "GOOGLE_APPLICATION_CREDENTIALS": "/fake/adc.json", "GOOGLE_CLOUD_QUOTA_PROJECT": "dummy-project",
+diff --git a/QuotaBarTests/main.swift b/QuotaBarTests/main.swift
+index c893483..a2211ae 100644
+--- a/QuotaBarTests/main.swift
++++ b/QuotaBarTests/main.swift
+@@ -3,6 +3,13 @@ import Foundation
+ /// Parser and menu-bar title checks for Claude AC / AT / AF.
+ /// Run on macOS or Linux: `QuotaBarTests/run.sh`
+ 
++#if os(macOS)
++if CommandLine.arguments.dropFirst().first == "--google-child-priority" {
++    reportGoogleChildPriority()
++    exit(0)
++}
++#endif
++
+ var failures = 0
+ var checks = 0
+ 
+diff --git a/README.md b/README.md
+index 76cecd5..17ae6b8 100644
+--- a/README.md
++++ b/README.md
+@@ -1,4 +1,4 @@
+-# QuotaBar 1.8.31
++# QuotaBar 1.8.32
+ 
+ Mac menu bar extra for live usage. **G** is the shared weekly pool (X Subscription Super: Grok, Cursor, and Grok Bot). **GO** is Google Gemini model quota from the official Antigravity CLI. The bar also shows ChatGPT / Codex, Claude, local and external disks, RAM, and CPU.
+ 
+@@ -29,7 +29,7 @@ Cursor and Grok Bot are not separate bar, tooltip, or panel items.
+ - **Left-click** the bar → glass panel (details, connect, hide disks)
+ - **Right-click** the bar → short native menu (refresh / copy / alerts / quit)
+ 
+-The panel header should say **v1.8.31** (build **43**). For the local CPU review, use the separate compile-only candidate.
++The panel header should say **v1.8.32** (build **44**). For the local CPU review, use the separate compile-only candidate.
+ 
+ Later launches: just double-click `Start QuotaBar.command` again.
+ 
+@@ -51,6 +51,10 @@ Plug in a USB / Thunderbolt disk and it appears in the panel; eject it and it di
+ 
+ The bar marks high utilization in orange or red (85%+ services, 90%+ disks / RAM, and sustained 90%+ CPU).
+ 
++## 1.8.32 — GO under high load
++
++The agy child uses user-initiated priority and has a 120-second deadline. If a refresh fails, GO keeps the last good readings in neutral colors. The panel, tooltip, and copied summary show when those readings last succeeded and why the refresh failed. Stale readings stay available in memory until a successful refresh or app restart and do not generate quota alerts.
++
+ ## 1.8.31 — GO fix for new agy output
+ 
+ Antigravity buckets with valid quota figures can omit the reset time. QuotaBar shows **reset time not provided** for missing, null, or malformed resets. GO refreshes independently, so Grok, Claude, and Codex publish as soon as their fetches finish. The previous GO figures stay visible while its query runs.
+@@ -77,14 +81,14 @@ The only GO source is the [official Antigravity model quota command](https://ant
+ "/Volumes/2T扩展盘/Agent文件/gemini-cli/antigravity/bin/agy" -p "/usage" --output-format json
+ ```
+ 
+-This Mini1 path is intentionally absolute; no PATH search or alternate provider is used. QuotaBar invokes it without a shell, with closed stdin and discarded stderr, from `/` (not a project directory). QuotaBar enforces the 30-second deadline in the parent without adding CLI arguments. The child inherits only allowlisted inputs for the existing local session, CLI runtime (including any existing auto-update opt-out), and proxy. API keys, the [ADC selector](https://antigravity.google/docs/enterprise/#setting-up-application-default-credentials-adc) `AGY_ADC_AUTH`, Google Cloud credential/project/location overrides, and other environment variables are not inherited. The parent environment and the wrapper's process-level proxy are unchanged; no system proxy, network, timezone, or login setting is changed. No extra dependencies are required.
++This Mini1 path is intentionally absolute; no PATH search or alternate provider is used. QuotaBar invokes it without a shell, with closed stdin and discarded stderr, from `/` (not a project directory). QuotaBar enforces the 120-second deadline in the parent without adding CLI arguments. The child inherits only allowlisted inputs for the existing local session, CLI runtime (including any existing auto-update opt-out), and proxy. API keys, the [ADC selector](https://antigravity.google/docs/enterprise/#setting-up-application-default-credentials-adc) `AGY_ADC_AUTH`, Google Cloud credential/project/location overrides, and other environment variables are not inherited. The parent environment and the wrapper's process-level proxy are unchanged; no system proxy, network, timezone, or login setting is changed. No extra dependencies are required.
+ 
+ - The official value is `remaining_fraction` (0–1). Each bucket's **used % = 100 × (1 − remaining_fraction)**, rounded to the nearest whole percent for display. **Left** is its complementary remaining percentage. GO follows existing service colors: orange at 85% used, red at 95% used.
+ - **GO** shows distinct **5h** and **W** used figures, independently colored. Each comes from the corresponding `window: "5h"` or `window: "weekly"` bucket in **Gemini Models**. GO never shows a blended value or borrows a number from any other window or group. A missing or ambiguous period shows a dash without hiding a valid other period.
+ - The panel puts **Current usage (5h)** above **Weekly limit** for each group. Each supplied row has its own labeled **used** and **left** percentages and reset; a missing row says **Not provided**, without a number or reset. UTC `reset_time` is shown as local date and time with timezone; the machine timezone is unchanged. Hover a row for its official name and bucket ID. The tooltip and copied summary show the same details; additional official buckets remain separately labeled.
+ - **Gemini 4 Argon** stays separate. When it returns only weekly, its current row says **Not provided**. If a named group returns an empty bucket array, both rows say **Not provided**, without affecting valid figures from other groups. **Claude and GPT models** is explicitly Antigravity-only, never Claude AC/AT/AF or Codex O. Neither group drives GO. Group descriptions are available on hover; quota for individual models is not invented.
+ - `/credits`, AI Studio / API-key billing, token totals, human-readable `response`, and raw request counters are **not** used to calculate GO.
+-- Missing CLI, process failure, timeout, non-`SUCCESS`, missing/invalid `command.data.groups`, invalid fractions, or duplicate identities show both GO periods as dashes and the panel as **Unavailable**. If other groups are valid but Gemini Models has no unambiguous 5h/weekly window, the other groups remain visible. No login form or automatic OAuth flow is added. Restore the existing CLI/session separately, then click **Refresh**.
++- If GO has yet to succeed in this app session, a failed query shows both periods as dashes and the panel as **Unavailable**. If other groups are valid but Gemini Models has no unambiguous 5h/weekly window, those groups remain visible. After a successful query, any subsequent process or parsing failure marks the previous readings stale. Restore the existing CLI/session separately, then click **Refresh**.
+ - GO runs on the existing 90-second service refresh cadence with at most one GO query running at a time. Output is memory-only and capped at 1 MiB. Raw stdout/stderr and credentials are never logged or persisted by this feature.
+ 
+ ### Local verification / candidate only (no install or launch)
+diff --git a/Start QuotaBar.command b/Start QuotaBar.command
+index 1ec81ef..8afd3fa 100644
+--- a/Start QuotaBar.command	
++++ b/Start QuotaBar.command	
+@@ -40,9 +40,9 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
+   <key>CFBundlePackageType</key>
+   <string>APPL</string>
+   <key>CFBundleVersion</key>
+-  <string>43</string>
++  <string>44</string>
+   <key>CFBundleShortVersionString</key>
+-  <string>1.8.31</string>
++  <string>1.8.32</string>
+   <key>LSUIElement</key>
+   <true/>
+   <key>LSMinimumSystemVersion</key>
+@@ -59,7 +59,7 @@ echo -n 'APPL????' > "$APP/Contents/PkgInfo"
+ SHA="$(cat "$SRC"/*.swift | shasum -a 256 | awk '{print $1}')"
+ OLD="$(cat "$STAMP" 2>/dev/null || true)"
+ if [[ ! -x "$BIN" || "$SHA" != "$OLD" ]]; then
+-  osascript -e 'display notification "正在编译 QuotaBar 1.8.31…" with title "QuotaBar"'
++  osascript -e 'display notification "正在编译 QuotaBar 1.8.32…" with title "QuotaBar"'
+   pkill -x QuotaBar 2>/dev/null || true
+   sleep 0.3
+   SDK="${QUOTABAR_SDK:-$(xcrun --sdk macosx --show-sdk-path)}"
+@@ -98,7 +98,7 @@ pkill -x QuotaBar 2>/dev/null || true
+ sleep 0.2
+ open "$APP"
+ 
+-osascript -e 'display notification "已出现在屏幕右上角 · G 为共享池 · Claude / Codex / 磁盘照常" with title "QuotaBar 1.8.31"' || true
++osascript -e 'display notification "已出现在屏幕右上角 · G 为共享池 · Claude / Codex / 磁盘照常" with title "QuotaBar 1.8.32"' || true
+ 
+ tty -s && osascript <<'EOF' || true
+ tell application "Terminal"

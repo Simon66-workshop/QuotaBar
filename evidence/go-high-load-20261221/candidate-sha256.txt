@@ -1,0 +1,10 @@
+generated 2026-12-21 12:46:21 EST on Simons-Mac-Studio.local
+code commit 1e7e1622b909d0b69972df1d2ddf9e13c573c08b (base d74150453d7da9dc147e6a6fe38cd497d8d3bba4)
+candidate/QuotaBar.app (Codex build):
+00b369a4ee8b47bb2555a41f76cf46fc2631f293856c7ad4eb5af3a3ef2b9161  candidate/QuotaBar.app/Contents/MacOS/QuotaBar
+candidate/coord-QuotaBar.app (coordinator rebuild, -module-name QuotaBar):
+3f58864e1328db4ceda1a822ca9a8acff3c6e050e321edb0d6bb74c81791f43f  candidate/coord-QuotaBar.app/Contents/MacOS/QuotaBar
+plist:
+1.8.32
+44
+candidate/QuotaBar.app/Contents/MacOS/QuotaBar: Mach-O 64-bit executable arm64
