@@ -95,6 +95,14 @@ final class UsageStore: ObservableObject {
             }
     }
 
+    #if QUOTABAR_COMPONENT_CHECK
+    init(offline: Void) {
+        launchAtLogin = false
+        notifyEnabled = false
+        ignoredIDs = []
+    }
+    #endif
+
     func connectGrok(_ raw: String) async {
         TokenReader.clearDeadRefresh()
         guard TokenReader.savePasted(raw) else { return }
@@ -316,7 +324,8 @@ final class UsageStore: ObservableObject {
                 "\($0.id)|\($0.name)|\($0.window)|\($0.resetLabel())"
             }.joined(separator: "/")
         }.joined(separator: "/")
-        return "\(lane.key.rawValue)|\(placement)|\(lane.sub)|\(lane.window)|\(details)|\(google)"
+        let note = lane.googleStaleNote ?? lane.sub
+        return "\(lane.key.rawValue)|\(placement)|\(note)|\(lane.window)|\(details)|\(google)"
     }
 
     func toggleInspect(_ disk: DiskVolume) {
@@ -380,29 +389,35 @@ final class UsageStore: ObservableObject {
             refreshRunning = false
             lastRefreshAt = Date()
         }
-        startGoogleRefresh()
-        let loaded = await UsageSources.loadNonGoogle()
-        let next = Snapshot.assemble(loaded + [snap[.google]], fetchedAt: Date())
-        snap = next
+        await refreshUsage(
+            loadGoogle: { await UsageSources.source(for: .google)?.load() ?? UsageSources.emptyLane(.google) },
+            loadNonGoogle: UsageSources.loadNonGoogle
+        )
         requestPanelRelayout()
         if liveIO { forceDiskTick = true }
         tickDisks()
-        notifyIfNeeded(next)
+        notifyIfNeeded(snap)
         if refreshQueued {
             refreshQueued = false
             Task { await self.refresh() }
         }
     }
 
-    private func startGoogleRefresh() {
-        guard !googleRefreshRunning, let source = UsageSources.source(for: .google) else { return }
+    func refreshUsage(loadGoogle: @escaping () async -> Lane, loadNonGoogle: () async -> [Lane]) async {
+        startGoogleRefresh(loadGoogle: loadGoogle)
+        let loaded = await loadNonGoogle()
+        snap = Snapshot.assemble(loaded + [snap[.google]], fetchedAt: Date())
+    }
+
+    private func startGoogleRefresh(loadGoogle: @escaping () async -> Lane) {
+        guard !googleRefreshRunning else { return }
         googleRefreshRunning = true
         Task { [weak self] in
-            let lane = await source.load()
+            let lane = await loadGoogle()
             guard let self else { return }
             // Keep the slot through publication so another GO query cannot overtake this result.
             defer { self.googleRefreshRunning = false }
-            self.snap.update(lane)
+            self.snap.updateGoogle(lane)
             self.requestPanelRelayout()
             self.notifyIfNeeded(self.snap)
         }
@@ -490,7 +505,7 @@ final class UsageStore: ObservableObject {
 
     private func notifyIfNeeded(_ snap: Snapshot) {
         guard notifyEnabled else { return }
-        for lane in snap.lanes where !lane.key.foldedIntoGrok {
+        for lane in snap.lanes where !lane.key.foldedIntoGrok && !lane.isGoogleStale {
             // Preserve one GO alert at the highest actual window's threshold;
             // this is alert routing only, not a combined display value.
             let googleAlertBucket = lane.googleMenuGroup.map { group in

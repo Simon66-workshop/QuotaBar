@@ -3,6 +3,13 @@ import Foundation
 /// Parser and menu-bar title checks for Claude AC / AT / AF.
 /// Run on macOS or Linux: `QuotaBarTests/run.sh`
 
+#if os(macOS)
+if CommandLine.arguments.dropFirst().first == "--google-child-priority" {
+    reportGoogleChildPriority()
+    exit(0)
+}
+#endif
+
 var failures = 0
 var checks = 0
 

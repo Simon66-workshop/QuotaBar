@@ -1,4 +1,13 @@
 import Foundation
+#if os(macOS)
+import Darwin
+
+func reportGoogleChildPriority() {
+    let qos = qos_class_self()
+    let usesLowQoS = qos == QOS_CLASS_BACKGROUND || qos == QOS_CLASS_UTILITY
+    print("low-qos=\(usesLowQoS) nice=\(getpriority(PRIO_PROCESS, 0))")
+}
+#endif
 
 func runGoogleChecks() {
     let fixtureURL = URL(fileURLWithPath: CommandLine.arguments[1])
@@ -184,7 +193,7 @@ func runGoogleChecks() {
     check(fractional.googleMenuGroup?.bucket(for: .weekly)?.resetTime != nil, "fractional offset timestamp accepted")
     unknown(GoogleUsage.parse(Data("not JSON".utf8)), "invalid JSON")
     unknown(GoogleUsage.parse(fixture.prefix(100)), "truncated JSON")
-    unknown(GoogleUsage.lane(from: .unavailable("timed out")), "process failure replaces any old result")
+    unknown(GoogleUsage.lane(from: .unavailable("timed out")), "process failure without retained data")
 
     let preserved = Snapshot.assemble([
         .used(.grok, percent: 21, sub: "shared"), .used(.gpt, percent: 15, sub: "cap"),
@@ -199,17 +208,58 @@ func runGoogleChecks() {
     check(GoogleUsage.executable == "/Volumes/2T扩展盘/Agent文件/gemini-cli/antigravity/bin/agy"
           && GoogleUsage.arguments == ["-p", "/usage", "--output-format", "json"],
           "production uses the exact authorized path and arguments")
+    check(GoogleUsage.timeout == 120, "default GO deadline is 120 seconds")
 
     // Local fake executables only: no network, credential access, auth, or app launch.
     let echo = GoogleUsage.run(executablePath: "/usr/bin/printf", commandArguments: ["%s", String(decoding: fixture, as: UTF8.self)])
     check(googleTokens(GoogleUsage.lane(from: echo)) == googleTokens(lane), "process stdout parses both periods from official envelope")
     unknown(GoogleUsage.lane(from: GoogleUsage.run(executablePath: "/nonexistent/agy")), "CLI absent")
-    unknown(GoogleUsage.lane(from: GoogleUsage.run(executablePath: "/bin/sh", commandArguments: ["-c", "printf private-diagnostic >&2; exit 7"])), "nonzero exit, stderr discarded")
+    let failed = GoogleUsage.lane(from: GoogleUsage.run(executablePath: "/bin/sh", commandArguments: ["-c", "printf private-diagnostic >&2; exit 7"]))
+    unknown(failed, "nonzero exit, stderr discarded")
     let start = ProcessInfo.processInfo.systemUptime
-    unknown(GoogleUsage.lane(from: GoogleUsage.run(executablePath: "/bin/sh", commandArguments: ["-c", "trap '' TERM; while :; do :; done"], timeout: 0.15)), "timeout kills owned uncooperative child")
+    let timedOut = GoogleUsage.lane(from: GoogleUsage.run(executablePath: "/bin/sh", commandArguments: ["-c", "trap '' TERM; while :; do :; done"], timeout: 0.15))
+    unknown(timedOut, "timeout kills owned uncooperative child")
     check(ProcessInfo.processInfo.systemUptime - start < 2, "timeout is wall-clock bounded")
     unknown(GoogleUsage.lane(from: GoogleUsage.run(executablePath: "/usr/bin/yes", commandArguments: [], timeout: 2, outputLimit: 32_768)), "oversized stdout is bounded without deadlock")
     unknown(GoogleUsage.lane(from: GoogleUsage.run(executablePath: "/bin/sh", commandArguments: ["-c", "exit 0"])), "empty stdout")
+
+    var snapshot = Snapshot.vacant
+    snapshot.updateGoogle(timedOut)
+    check(googleTokens(snapshot[.google]) == [.init(text: "GO 5h:—", tone: .error), .init(text: "W:—", tone: .error)]
+          && snapshot[.google].googleStaleNote == nil && snapshot[.google].sub.contains("timed out"),
+          "first timeout shows the original red unavailable periods")
+
+    let lastSuccess = Date(timeIntervalSince1970: 1_800_000_000)
+    let critical = changingBucket("remaining_fraction", 0.05)
+    snapshot.updateGoogle(critical, at: lastSuccess)
+    let retainedNumbers = [Snapshot.BarToken(text: "GO 5h:80", tone: .ok), .init(text: "W:95", tone: .ok)]
+    for failure in [failed, timedOut, GoogleUsage.parse(Data("not JSON".utf8))] {
+        snapshot.updateGoogle(failure, at: lastSuccess.addingTimeInterval(86_400))
+        let stale = snapshot[.google]
+        check(googleTokens(stale) == retainedNumbers && stale.isGoogleStale && stale.googleLastSuccessAt == lastSuccess,
+              "stale GO keeps even old critical quota numbers in neutral colors and keeps the original timestamp")
+        check(stale.googleSummaryLines.contains {
+            $0.contains("Stale") && $0.contains("last successful update") && $0.contains(failure.sub)
+        }, "tooltip and copy mark GO stale with the latest failure")
+    }
+    let recoveredAt = lastSuccess.addingTimeInterval(90_000)
+    snapshot.updateGoogle(GoogleUsage.lane(from: echo), at: recoveredAt)
+    check(googleTokens(snapshot[.google]) == googleTokens(lane) && !snapshot[.google].isGoogleStale
+          && snapshot[.google].googleStaleNote == nil && snapshot[.google].googleLastSuccessAt == recoveredAt,
+          "success replaces retained GO numbers and clears the stale indication")
+
+    #if os(macOS)
+    let priorityProbe = GoogleUsage.run(executablePath: CommandLine.arguments[0], commandArguments: ["--google-child-priority"])
+    if case .success(let data) = priorityProbe {
+        let priority = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        let parentNice = getpriority(PRIO_PROCESS, 0)
+        check(priority == "low-qos=false nice=\(parentNice)",
+              "GO child has no low QoS or extra niceness (parent nice=\(parentNice), child \(priority))")
+    } else {
+        check(false, "GO child priority probe ran")
+    }
+    #endif
+
     let excluded = [
         "GEMINI_API_KEY": "dummy", "GOOGLE_API_KEY": "dummy", "AGY_ADC_AUTH": "true",
         "GOOGLE_APPLICATION_CREDENTIALS": "/fake/adc.json", "GOOGLE_CLOUD_QUOTA_PROJECT": "dummy-project",

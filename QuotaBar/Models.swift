@@ -84,6 +84,16 @@ struct Lane: Identifiable {
     var window: String
     /// Official Antigravity groups. Kept separate from Claude's marked figures.
     var googleGroups: [GoogleQuotaGroup] = []
+    var googleLastSuccessAt: Date?
+    var googleRefreshFailure: String?
+
+    var isGoogleStale: Bool { googleRefreshFailure != nil }
+
+    var googleStaleNote: String? {
+        guard let googleLastSuccessAt, let googleRefreshFailure else { return nil }
+        let lastSuccess = googleLastSuccessAt.formatted(date: .abbreviated, time: .shortened)
+        return "Stale · last successful update \(lastSuccess) · refresh failed: \(googleRefreshFailure)"
+    }
 
     var googleMenuGroup: GoogleQuotaGroup? {
         googleGroups.first { $0.name == "Gemini Models" }
@@ -98,6 +108,7 @@ struct Lane: Identifiable {
     var googleSummaryLines: [String] {
         guard key == .google else { return [] }
         var lines = ["GO Google / Antigravity · \(sub)"]
+        if let googleStaleNote { lines.append(googleStaleNote) }
         for group in googleDisplayGroups {
             lines.append("Antigravity · \(group.name)\(group.name == "Claude and GPT models" ? " (not Claude AC/AT/AF or Codex O)" : "")")
             for period in GoogleQuotaPeriod.allCases {
@@ -457,6 +468,21 @@ struct Snapshot {
         byKey[lane.key] = lane
     }
 
+    mutating func updateGoogle(_ result: Lane, at date: Date = Date()) {
+        var lane = result
+        if result.tone == .error {
+            let previous = self[.google]
+            if previous.googleLastSuccessAt != nil {
+                lane = previous
+                lane.googleRefreshFailure = result.sub
+            }
+        } else {
+            lane.googleLastSuccessAt = date
+            lane.googleRefreshFailure = nil
+        }
+        update(lane)
+    }
+
     var lanes: [Lane] { LaneKey.allCases.map { self[$0] } }
     /// Menu bar lanes. Cursor and Grok Bot stay off; their pool is G.
     var barLanes: [Lane] { lanes.filter { $0.showsOnBar && !$0.key.foldedIntoGrok } }
@@ -513,7 +539,8 @@ struct Snapshot {
                     let bucket = group?.bucket(for: period)
                     let value = bucket.map { "\($0.shownUsedPct)" } ?? "—"
                     let prefix = period == .current ? "GO " : ""
-                    return BarToken(text: "\(prefix)\(period.barMark):\(value)", tone: bucket?.tone ?? .error)
+                    let tone = lane.isGoogleStale ? .ok : bucket?.tone ?? .error
+                    return BarToken(text: "\(prefix)\(period.barMark):\(value)", tone: tone)
                 })
                 continue
             }

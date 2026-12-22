@@ -1,13 +1,12 @@
 import AppKit
 import SwiftUI
 
-/// Isolated smoke/render executable. Does NOT instantiate QuotaBarApp or
-/// UsageStore: no status item, auth watchers, provider polling, notification prompt,
-/// preferences writes, or installed-app interaction.
+/// Isolated smoke/render executable. The refresh check uses a store with fake
+/// providers and no timers, auth watchers, notification prompts, or status item.
 @main
 struct GoogleCheck {
     @MainActor
-    static func main() throws {
+    static func main() async throws {
         if CommandLine.arguments.contains("--live") {
             let lane = GoogleUsage.lane(from: GoogleUsage.run())
             guard lane.tone != .error, let group = lane.googleMenuGroup else {
@@ -25,6 +24,15 @@ struct GoogleCheck {
         let fixtureURL = URL(fileURLWithPath: CommandLine.arguments[1])
         let output = URL(fileURLWithPath: CommandLine.arguments[2], isDirectory: true)
         let lane = GoogleUsage.parse(try Data(contentsOf: fixtureURL))
+        if CommandLine.arguments.contains("--refresh-offline") {
+            await checkIndependentRefresh(google: lane)
+            return
+        }
+        try render(lane: lane, output: output)
+    }
+
+    @MainActor
+    private static func render(lane: Lane, output: URL) throws {
         precondition(lane.googleMenuGroup?.bucket(for: .current)?.shownUsedPct == 80)
         precondition(lane.googleMenuGroup?.bucket(for: .weekly)?.shownUsedPct == 25)
         precondition(lane.googleGroups.last?.bucket(for: .current) == nil)
@@ -119,6 +127,44 @@ struct GoogleCheck {
         host.cacheDisplay(in: host.bounds, to: bitmap)
         try bitmap.representation(using: .png, properties: [:])!.write(to: output.appendingPathComponent("google-scrolled.png"))
         print("COMPONENT_SCROLL=PASS · native usage band scrolled to bottom at 448×280 pt")
+    }
+
+    @MainActor
+    private static func checkIndependentRefresh(google: Lane) async {
+        let store = UsageStore(offline: ())
+        var googleCalls = 0
+        var pendingGoogle: CheckedContinuation<Lane, Never>?
+        let loadGoogle: () async -> Lane = {
+            googleCalls += 1
+            return await withCheckedContinuation { pendingGoogle = $0 }
+        }
+        let refresh = Task {
+            await store.refreshUsage(loadGoogle: loadGoogle) {
+                [.used(.grok, percent: 21, sub: "fixture"), .used(.gpt, percent: 15, sub: "fixture"),
+                 .used(.claude, percent: 82, sub: "fixture")]
+            }
+        }
+        let deadline = ProcessInfo.processInfo.systemUptime + 2
+        while (pendingGoogle == nil || store.snap[.claude].usedPct == nil),
+              ProcessInfo.processInfo.systemUptime < deadline {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        precondition(pendingGoogle != nil && store.snap[.grok].usedPct == 21
+                     && store.snap[.gpt].usedPct == 15 && store.snap[.claude].usedPct == 82
+                     && store.snap[.google].googleLastSuccessAt == nil,
+                     "The other lanes must publish while GO is pending")
+        await refresh.value
+        await store.refreshUsage(loadGoogle: loadGoogle) { [.used(.grok, percent: 22, sub: "fixture")] }
+        pendingGoogle?.resume(returning: google)
+        let completionDeadline = ProcessInfo.processInfo.systemUptime + 2
+        while store.snap[.google].googleLastSuccessAt == nil,
+              ProcessInfo.processInfo.systemUptime < completionDeadline {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        precondition(googleCalls == 1, "A repeated refresh must not start a second GO query")
+        precondition(store.snap[.grok].usedPct == 22 && store.snap[.google].googleLastSuccessAt != nil,
+                     "GO completion must preserve the latest other lanes")
+        print("ok 3 GO refresh checks")
     }
 
     @MainActor

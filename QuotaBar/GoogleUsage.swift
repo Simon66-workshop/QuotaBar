@@ -10,6 +10,7 @@ import Foundation
 enum GoogleUsage {
     static let executable = "/Volumes/2T扩展盘/Agent文件/gemini-cli/antigravity/bin/agy"
     static let arguments = ["-p", "/usage", "--output-format", "json"]
+    static let timeout: TimeInterval = 120
 
     private static let inheritedEnvironmentKeys = [
         "HOME", "USER", "LOGNAME",
@@ -19,7 +20,7 @@ enum GoogleUsage {
     ]
 
     static func fetch() async -> Lane {
-        await Task.detached(priority: .utility) {
+        await Task.detached(priority: .userInitiated) {
             lane(from: run())
         }.value
     }
@@ -42,7 +43,7 @@ enum GoogleUsage {
     static func run(
         executablePath: String = executable,
         commandArguments: [String] = arguments,
-        timeout: TimeInterval = 30,
+        timeout: TimeInterval = GoogleUsage.timeout,
         outputLimit: Int = 1_048_576,
         environment: [String: String]? = nil
     ) -> CommandResult {
@@ -50,6 +51,9 @@ enum GoogleUsage {
             return .unavailable("Antigravity CLI not found; Refresh after it is restored")
         }
         let process = Process()
+        #if os(macOS)
+        process.qualityOfService = .userInitiated
+        #endif
         let pipe = Pipe()
         process.executableURL = URL(fileURLWithPath: executablePath)
         process.arguments = commandArguments
