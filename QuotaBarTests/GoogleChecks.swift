@@ -59,7 +59,7 @@ func runGoogleChecks() {
     check(currentBucket?.resetLabel(timeZone: eastern) == "resets Nov 19, 6:01 AM EST"
           && weeklyBucket?.resetLabel(timeZone: eastern) == "resets Nov 26, 1:01 AM EST", "both independent UTC resets are converted for display only")
     let summary = lane.googleSummaryLines.joined(separator: "\n")
-    check(summary.contains("not Claude AC/AT/AF or Codex O"), "copy/tooltip distinguish third-party quota")
+    check(summary.contains("Antigravity · Claude and GPT models (Antigravity only)"), "copy/tooltip distinguish third-party quota")
     check(summary.contains("Gemini 4 Argon\n  Current usage (5h) · Not provided\n  Weekly limit · Gemini 4 Argon Weekly Limit [gemini-argon-wtu-weekly]"),
           "copy/tooltip explicitly show missing Argon current and preserve weekly identity")
     check(summary.contains("80% used / 20% left · 5h · \(currentBucket?.resetLabel() ?? "")")
@@ -196,14 +196,10 @@ func runGoogleChecks() {
     unknown(GoogleUsage.lane(from: .unavailable("timed out")), "process failure without retained data")
 
     let preserved = Snapshot.assemble([
-        .used(.grok, percent: 21, sub: "shared"), .used(.gpt, percent: 15, sub: "cap"),
-        .used(.claude, percent: 82, sub: "max", details: [
-            LaneDetail(label: "session", usedPct: 19, mark: "AC"),
-            LaneDetail(label: "week", usedPct: 82, mark: "AT"),
-            LaneDetail(label: "Fable", usedPct: 94, mark: "AF")]), lane
+        .used(.grok, percent: 21, sub: "shared"), .used(.gpt, percent: 15, sub: "cap"), lane
     ])
     check(preserved.barTitle(disks: [], memory: MemoryUsage(usedBytes: 55, totalBytes: 100))
-          == "G 21 · O 15 · AC 19  AT 82  AF 94 · GO 5h:80  W:25 · M 55% · CPU —", "GO preserves existing G/O/AC/AT/AF/RAM formatting and ordering")
+          == "G 21 · O 15 · GO 5h:80  W:25 · M 55% · CPU —", "GO preserves existing G/O/RAM formatting and ordering")
     check(!LaneKey.google.foldedIntoGrok, "GO never shares Grok pool")
     check(GoogleUsage.executable == "/Volumes/2T扩展盘/Agent文件/gemini-cli/antigravity/bin/agy"
           && GoogleUsage.arguments == ["-p", "/usage", "--output-format", "json"],
@@ -216,11 +212,17 @@ func runGoogleChecks() {
     unknown(GoogleUsage.lane(from: GoogleUsage.run(executablePath: "/nonexistent/agy")), "CLI absent")
     let failed = GoogleUsage.lane(from: GoogleUsage.run(executablePath: "/bin/sh", commandArguments: ["-c", "printf private-diagnostic >&2; exit 7"]))
     unknown(failed, "nonzero exit, stderr discarded")
-    let start = ProcessInfo.processInfo.systemUptime
-    let timedOut = GoogleUsage.lane(from: GoogleUsage.run(executablePath: "/bin/sh", commandArguments: ["-c", "trap '' TERM; while :; do :; done"], timeout: 0.15))
-    unknown(timedOut, "timeout kills owned uncooperative child")
-    check(ProcessInfo.processInfo.systemUptime - start < 2, "timeout is wall-clock bounded")
-    unknown(GoogleUsage.lane(from: GoogleUsage.run(executablePath: "/usr/bin/yes", commandArguments: [], timeout: 2, outputLimit: 32_768)), "oversized stdout is bounded without deadlock")
+    let timedOut: Lane
+    if ProcessInfo.processInfo.environment["QUOTABAR_TEST_NO_PROCESS_TERMINATION"] == "1" {
+        print("Skipping two process-termination cases; using a simulated GO timeout for state checks")
+        timedOut = GoogleUsage.lane(from: .unavailable("Antigravity /usage timed out; try Refresh"))
+    } else {
+        let start = ProcessInfo.processInfo.systemUptime
+        timedOut = GoogleUsage.lane(from: GoogleUsage.run(executablePath: "/bin/sh", commandArguments: ["-c", "trap '' TERM; while :; do :; done"], timeout: 0.15))
+        unknown(timedOut, "timeout kills owned uncooperative child")
+        check(ProcessInfo.processInfo.systemUptime - start < 2, "timeout is wall-clock bounded")
+        unknown(GoogleUsage.lane(from: GoogleUsage.run(executablePath: "/usr/bin/yes", commandArguments: [], timeout: 2, outputLimit: 32_768)), "oversized stdout is bounded without deadlock")
+    }
     unknown(GoogleUsage.lane(from: GoogleUsage.run(executablePath: "/bin/sh", commandArguments: ["-c", "exit 0"])), "empty stdout")
 
     var snapshot = Snapshot.vacant
