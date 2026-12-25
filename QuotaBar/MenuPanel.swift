@@ -130,7 +130,7 @@ struct MenuPanel: View {
 
     private var footer: some View {
         HStack(spacing: 8) {
-            Button("Refresh") { Task { await store.refresh(userInitiated: true) } }
+            Button("Refresh") { Task { await store.refresh() } }
                 .buttonStyle(.bordered)
             Button("Copy") { store.copySummary() }
                 .buttonStyle(.borderless)
@@ -215,7 +215,6 @@ private struct ConnectCell: View {
                 switch pick {
                 case .grok: GrokConnectForm()
                 case .gpt: ChatGPTConnectForm()
-                case .claude: ClaudeConnectForm()
                 default: EmptyView()
                 }
             }
@@ -335,11 +334,10 @@ struct UsageTable: View {
                 Rectangle().fill(Color.white.opacity(0.12)).frame(height: 0.5)
             }
             ForEach(Array(lanes.enumerated()), id: \.element.id) { index, lane in
-                let figures = lane.details.filter { $0.mark != nil }
                 if lane.key == .google {
                     GoogleQuotaTable(lane: lane)
                         .gridCellColumns(7)
-                } else if figures.isEmpty {
+                } else {
                     GridRow {
                         Text(lane.key.letter)
                             .font(.system(size: 11, weight: .bold).monospaced())
@@ -369,7 +367,7 @@ struct UsageTable: View {
                     .padding(.vertical, PanelSpace.row)
                     .padding(.horizontal, 2)
                     .background(index % 2 == 1 ? Color.white.opacity(0.045) : Color.clear, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-                    if (lane.key == .cursor || lane.key == .claude), !lane.details.isEmpty {
+                    if lane.key == .cursor {
                         ForEach(lane.details) { detail in
                             GridRow {
                                 Color.clear.frame(width: Col.mark)
@@ -389,82 +387,6 @@ struct UsageTable: View {
                             }
                             .padding(.vertical, 1)
                         }
-                    }
-                } else {
-                    GridRow {
-                        Text(lane.key.letter)
-                            .font(.system(size: 11, weight: .bold).monospaced())
-                            .foregroundStyle(Color.secondary)
-                            .frame(width: Col.mark, alignment: .center)
-                        nameCell(
-                            title: lane.key.title,
-                            caption: lane.key == .grok ? LaneKey.sharedPoolCaption : nil,
-                            sub: lane.sub.isEmpty ? nil : lane.sub
-                        )
-                        Color.clear.frame(width: Col.used, height: 1)
-                        Color.clear.frame(width: Col.bar, height: 1)
-                        Color.clear.frame(width: Col.meta, height: 1)
-                        Color.clear.frame(width: Col.extra, height: 1)
-                        Color.clear.frame(width: Col.action, height: 1)
-                    }
-                    .padding(.vertical, PanelSpace.row)
-                    .padding(.horizontal, 2)
-                    .background(index % 2 == 1 ? Color.white.opacity(0.045) : Color.clear, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-                    ForEach(figures) { detail in
-                        GridRow {
-                            Text(detail.mark ?? "")
-                                .font(.system(size: 10, weight: .bold).monospaced())
-                                .foregroundStyle(detail.tone == .ok ? Color.secondary : toneColor(detail.tone))
-                                .frame(width: Col.mark, alignment: .center)
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(detail.label)
-                                    .font(.system(size: 12, weight: .medium))
-                                    .lineLimit(1)
-                                if let reset = detail.reset, !reset.isEmpty {
-                                    Text(reset)
-                                        .font(.system(size: 10))
-                                        .foregroundStyle(.tertiary)
-                                        .lineLimit(1)
-                                }
-                            }
-                            .frame(minWidth: Col.nameMin, maxWidth: .infinity, alignment: .leading)
-                            Text("\(detail.shownPct)%")
-                                .font(.system(size: 12, weight: .semibold).monospacedDigit())
-                                .foregroundStyle(detail.tone == .ok ? Color.primary : toneColor(detail.tone))
-                                .frame(width: Col.used, alignment: .trailing)
-                            Meter(value: detail.usedPct, tone: detail.tone)
-                            Text("\(100 - detail.shownPct)%")
-                                .font(.system(size: 11).monospacedDigit())
-                                .foregroundStyle(.secondary)
-                                .frame(width: Col.meta, alignment: .trailing)
-                            Text(detail.window ?? "")
-                                .font(.system(size: 10.5))
-                                .foregroundStyle(.tertiary)
-                                .frame(width: Col.extra, alignment: .trailing)
-                                .lineLimit(1)
-                            Color.clear.frame(width: Col.action, height: 1)
-                        }
-                        .padding(.vertical, PanelSpace.row)
-                        .padding(.horizontal, 2)
-                    }
-                    ForEach(lane.details.filter { $0.mark == nil }) { detail in
-                        GridRow {
-                            Color.clear.frame(width: Col.mark)
-                            Text(detail.label)
-                                .font(.system(size: 10.5))
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                                .frame(minWidth: Col.nameMin, maxWidth: .infinity, alignment: .leading)
-                            Text("\(detail.shownPct)%")
-                                .font(.system(size: 11, weight: .medium).monospacedDigit())
-                                .foregroundStyle(.secondary)
-                                .frame(width: Col.used, alignment: .trailing)
-                            Meter(value: detail.usedPct, tone: .ok)
-                            Color.clear.frame(width: Col.meta, height: 1)
-                            Color.clear.frame(width: Col.extra, height: 1)
-                            Color.clear.frame(width: Col.action, height: 1)
-                        }
-                        .padding(.vertical, 1)
                     }
                 }
             }
@@ -536,7 +458,7 @@ private struct GoogleQuotaTable: View {
                             Text(group.name)
                                 .font(.system(size: 11, weight: .semibold))
                             if group.name == "Claude and GPT models" {
-                                Text("Antigravity only · not Claude AC/AT/AF or Codex O")
+                                Text("Antigravity only")
                                     .font(.system(size: 10))
                                     .foregroundStyle(.secondary)
                             }
@@ -757,35 +679,6 @@ private struct ChatGPTConnectForm: View {
                 let value = draft
                 draft = ""
                 Task { await store.connectChatGPT(value) }
-            }
-            .buttonStyle(.borderedProminent)
-            .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            .font(.system(size: 11, weight: .semibold))
-        }
-        .padding(8)
-        .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-    }
-}
-
-private struct ClaudeConnectForm: View {
-    @EnvironmentObject private var store: UsageStore
-    @State private var draft = ""
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("Connect Claude")
-                .font(.system(size: 11, weight: .semibold))
-            Text("Reads Claude Desktop Settings → Usage from the app's local session. Open Claude and stay signed in. A terminal `claude` login is not required. If the row stays here, click Allow on the Keychain prompt for Claude Safe Storage, then Refresh. Pasting Claude Code credentials is optional.")
-                .font(.system(size: 10.5))
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            SecureField("or paste .credentials.json / access token", text: $draft)
-                .textFieldStyle(.roundedBorder)
-                .font(.system(size: 11))
-            Button("Save Claude") {
-                let value = draft
-                draft = ""
-                Task { await store.connectClaude(value) }
             }
             .buttonStyle(.borderedProminent)
             .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)

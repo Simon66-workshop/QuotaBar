@@ -21,6 +21,10 @@ struct GoogleCheck {
             print("LIVE_GO=\(status) · Gemini 5h=\(current), weekly=\(weekly), Argon 5h=\(argonCurrent), official groups=\(lane.googleGroups.count)")
             return
         }
+        precondition(LaneKey.allCases == [.grok, .cursor, .bot, .gpt, .google])
+        precondition(UsageSources.all.map(\.key) == [.grok, .gpt, .google])
+        precondition(UsageSources.all.filter { $0.connectTitle != nil }.map(\.key) == [.grok, .gpt])
+        precondition(UsageSources.source(for: .google)?.hasSession() == true)
         let fixtureURL = URL(fileURLWithPath: CommandLine.arguments[1])
         let output = URL(fileURLWithPath: CommandLine.arguments[2], isDirectory: true)
         let lane = GoogleUsage.parse(try Data(contentsOf: fixtureURL))
@@ -36,19 +40,12 @@ struct GoogleCheck {
         precondition(lane.googleMenuGroup?.bucket(for: .current)?.shownUsedPct == 80)
         precondition(lane.googleMenuGroup?.bucket(for: .weekly)?.shownUsedPct == 25)
         precondition(lane.googleGroups.last?.bucket(for: .current) == nil)
-        precondition(UsageSources.all.map(\.key) == [.grok, .gpt, .claude, .google])
-        precondition(UsageSources.source(for: .google)?.connectTitle == nil)
-        precondition(UsageSources.source(for: .google)?.hasSession() == true)
         let app = NSApplication.shared
         app.setActivationPolicy(.prohibited)
 
         let existing: [Lane] = [
             .used(.grok, percent: 21, sub: "shared weekly pool"),
             .used(.gpt, percent: 15, sub: "5h + weekly"),
-            .used(.claude, percent: 82, sub: "Synthetic fixture", details: [
-                LaneDetail(label: "Current session", usedPct: 19, reset: "resets Thu 12:10 AM", mark: "AC", window: "5h"),
-                LaneDetail(label: "This week", usedPct: 82, reset: "resets Fri 8:00 PM", mark: "AT", window: "week"),
-                LaneDetail(label: "Fable this week", usedPct: 94, reset: "resets Fri 8:00 PM", mark: "AF", window: "week")])
         ]
         var weeklyOnly = lane
         if let index = weeklyOnly.googleGroups.firstIndex(where: { $0.name == "Gemini Models" }) {
@@ -59,11 +56,7 @@ struct GoogleCheck {
             ("unavailable", GoogleUsage.lane(from: .unavailable("Antigravity /usage timed out; try Refresh")))
         ] {
             let content = VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Text("QuotaBar").font(.system(size: 15, weight: .semibold))
-                    Spacer()
-                    Text("v1.8.25").font(.system(size: 10))
-                }
+                Text("QuotaBar").font(.system(size: 15, weight: .semibold))
                 Text("Offline component check · synthetic data").font(.system(size: 11)).foregroundStyle(.secondary)
                 UsageTable(lanes: existing + [google])
                 MemoryRow(usage: MemoryUsage(usedBytes: 10_737_418_240, totalBytes: 17_179_869_184))
@@ -140,17 +133,16 @@ struct GoogleCheck {
         }
         let refresh = Task {
             await store.refreshUsage(loadGoogle: loadGoogle) {
-                [.used(.grok, percent: 21, sub: "fixture"), .used(.gpt, percent: 15, sub: "fixture"),
-                 .used(.claude, percent: 82, sub: "fixture")]
+                [.used(.grok, percent: 21, sub: "fixture"), .used(.gpt, percent: 15, sub: "fixture")]
             }
         }
         let deadline = ProcessInfo.processInfo.systemUptime + 2
-        while (pendingGoogle == nil || store.snap[.claude].usedPct == nil),
+        while (pendingGoogle == nil || store.snap[.gpt].usedPct == nil),
               ProcessInfo.processInfo.systemUptime < deadline {
             try? await Task.sleep(for: .milliseconds(10))
         }
         precondition(pendingGoogle != nil && store.snap[.grok].usedPct == 21
-                     && store.snap[.gpt].usedPct == 15 && store.snap[.claude].usedPct == 82
+                     && store.snap[.gpt].usedPct == 15
                      && store.snap[.google].googleLastSuccessAt == nil,
                      "The other lanes must publish while GO is pending")
         await refresh.value

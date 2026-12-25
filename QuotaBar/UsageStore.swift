@@ -187,11 +187,6 @@ final class UsageStore: ObservableObject {
         await refresh()
     }
 
-    func connectClaude(_ raw: String) async {
-        guard TokenReader.saveClaudePasted(raw) else { return }
-        await refresh()
-    }
-
     func ignoreDisk(_ id: String) {
         ignoredIDs.insert(id)
         persistIgnored()
@@ -219,22 +214,10 @@ final class UsageStore: ObservableObject {
                 lines.append(contentsOf: lane.googleSummaryLines)
                 continue
             }
-            let marked = lane.details.filter { $0.mark != nil }
-            if marked.isEmpty {
-                if lane.key == .grok {
-                    lines.append("\(lane.key.title): \(lane.label) — \(LaneKey.sharedPoolCaption) — \(lane.sub)")
-                } else {
-                    lines.append("\(lane.key.title): \(lane.label) — \(lane.sub)")
-                }
-                continue
-            }
-            for detail in lane.details {
-                let head = detail.mark.map { "\(lane.key.title) \($0)" } ?? lane.key.title
-                var line = "\(head) \(detail.label): \(detail.shownPct)%"
-                if let reset = detail.reset, !reset.isEmpty {
-                    line += " — \(reset)"
-                }
-                lines.append(line)
+            if lane.key == .grok {
+                lines.append("\(lane.key.title): \(lane.label) — \(LaneKey.sharedPoolCaption) — \(lane.sub)")
+            } else {
+                lines.append("\(lane.key.title): \(lane.label) — \(lane.sub)")
             }
         }
         lines.append("Memory: \(memory?.barLabel ?? "M —") · \(memory?.sizeLabel ?? "Unavailable")")
@@ -316,9 +299,7 @@ final class UsageStore: ObservableObject {
         case .error: placement = "error"
         default: placement = "listed"
         }
-        let details = lane.details.map { detail in
-            "\(detail.mark ?? "")|\(detail.label)|\(detail.reset ?? "")|\(detail.window ?? "")"
-        }.joined(separator: "/")
+        let details = lane.details.map(\.label).joined(separator: "/")
         let google = lane.googleGroups.map { group in
             "\(group.name)|\(group.description)|" + group.buckets.map {
                 "\($0.id)|\($0.name)|\($0.window)|\($0.resetLabel())"
@@ -374,8 +355,7 @@ final class UsageStore: ObservableObject {
             }
     }
 
-    func refresh(userInitiated: Bool = false) async {
-        if userInitiated { ClaudeDesktop.allowKeychainRetry() }
+    func refresh() async {
         if refreshRunning {
             refreshQueued = true
             return
@@ -383,7 +363,6 @@ final class UsageStore: ObservableObject {
         refreshRunning = true
         busy = true
         lastRefreshAt = Date()
-        TokenReader.invalidateClaudeCache()
         defer {
             busy = false
             refreshRunning = false
@@ -460,10 +439,9 @@ final class UsageStore: ObservableObject {
         let dirs = [
             TokenReader.grokDir().path,
             TokenReader.home().appendingPathComponent(".codex").path,
-            TokenReader.claudeDir().path,
         ]
         for dir in dirs {
-            let isOptional = dir.hasSuffix(".codex") || dir.hasSuffix(".claude")
+            let isOptional = dir.hasSuffix(".codex")
             if isOptional {
                 if !FileManager.default.fileExists(atPath: dir) { continue }
             } else {

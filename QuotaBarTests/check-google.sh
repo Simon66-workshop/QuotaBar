@@ -3,11 +3,9 @@
 # --live: explicitly run the official read-only agy command once; no raw output saved.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-BASE="/Volumes/2T扩展盘/Agent文件/QuotaBar-GO-upgrade-20261119"
-if ! mount | grep -Fq ' on /Volumes/2T扩展盘 (' || [[ "$ROOT" != "$BASE/worktree" ]]; then
-  echo 'Requires the GO upgrade worktree and mounted external volume.' >&2; exit 1
-fi
-OUT="$BASE/candidate"
+OUT="${QUOTABAR_GOOGLE_CHECK_OUT_DIR:-$ROOT/../logs}"
+mkdir -p "$OUT"
+OUT="$(cd "$OUT" && pwd -P)"
 CACHE="${QUOTABAR_MODULE_CACHE:-$OUT/swift-module-cache}"
 SDK="${QUOTABAR_SDK:-$(xcrun --sdk macosx --show-sdk-path)}"
 mkdir -p "$CACHE"

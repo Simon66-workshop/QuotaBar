@@ -485,7 +485,7 @@ final class QuotaBarApp: NSObject, NSApplicationDelegate {
         return item
     }
 
-    @objc func menuRefresh() { Task { await store?.refresh(userInitiated: true) } }
+    @objc func menuRefresh() { Task { await store?.refresh() } }
     @objc func menuCopy() { store?.copySummary() }
     @objc func menuSignIn() { store?.startDeviceLogin() }
     @objc func menuDisconnect() { Task { await store?.disconnectGrok() } }
@@ -532,23 +532,10 @@ final class QuotaBarApp: NSObject, NSApplicationDelegate {
         for lane in snap.barLanes {
             if lane.key == .google {
                 tip.append(contentsOf: lane.googleSummaryLines)
-                continue
-            }
-            let marked = lane.details.filter { $0.mark != nil }
-            if marked.isEmpty {
-                if lane.key == .grok {
-                    tip.append("Grok \(lane.label) · \(LaneKey.sharedPoolCaption) · \(lane.sub)")
-                } else {
-                    tip.append("\(lane.key.title) \(lane.label) · \(lane.sub)")
-                }
+            } else if lane.key == .grok {
+                tip.append("Grok \(lane.label) · \(LaneKey.sharedPoolCaption) · \(lane.sub)")
             } else {
-                for detail in marked {
-                    var line = "\(detail.mark ?? "") \(detail.label) \(detail.shownPct)%"
-                    if let reset = detail.reset, !reset.isEmpty {
-                        line += " · \(reset)"
-                    }
-                    tip.append(line)
-                }
+                tip.append("\(lane.key.title) \(lane.label) · \(lane.sub)")
             }
         }
         tip.append("Memory \(memory?.barLabel ?? "M —") · \(memory?.sizeLabel ?? "Unavailable")")

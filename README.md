@@ -1,6 +1,6 @@
 # QuotaBar 1.8.32
 
-Mac menu bar extra for live usage. **G** is the shared weekly pool (X Subscription Super: Grok, Cursor, and Grok Bot). **GO** is Google Gemini model quota from the official Antigravity CLI. The bar also shows ChatGPT / Codex, Claude, local and external disks, RAM, and CPU.
+Mac menu bar extra for live usage. **G** is the shared weekly pool (X Subscription Super: Grok, Cursor, and Grok Bot). **GO** is Google Gemini model quota from the official Antigravity CLI. The bar also shows ChatGPT / Codex, local and external disks, RAM, and CPU.
 
 **Do not open `QuotaBar.xcodeproj`.** That path is retired.
 
@@ -17,7 +17,6 @@ QuotaBar appears on the right of the menu bar. Existing unconnected services sta
 
 - **G** shared weekly pool — Grok, Cursor, and Grok Bot (one figure, the Grok billing percentage)
 - **O** ChatGPT / Codex (5-hour + weekly)
-- **AC / AT / AF** Claude current session, this week, and Fable this week (AF hidden when that limit is absent)
 - **GO** Google / Antigravity — separate **used** percentages for Gemini Models **5h** (current) and **W** (weekly), without `%` on the bar (e.g. `GO 5h:80  W:25`); Argon and third-party quotas stay separate in the panel
 - **D** fullest visible internal disk used %
 - **E0, E1, E2…** external disks by total capacity, largest first (e.g. `E0 30 · E1 88`)
@@ -37,7 +36,6 @@ Later launches: just double-click `Start QuotaBar.command` again.
 
 - Grok: `~/.grok/auth.json` + in-app device login (writes the file itself). This percentage is the shared weekly pool, shown as **G**. Cursor and Grok Bot are not polled on their own.
 - ChatGPT: `~/.codex/auth.json` after `codex login` (refreshes the token itself)
-- Claude: Claude Desktop first. The signed-in Claude.app session lives in `~/Library/Application Support/Claude/` (`Network/Cookies` or `Cookies`, plus `config.json` when it has an oauth token cache). The cookie key is the login-keychain item **Claude Safe Storage** (read with `/usr/bin/security`, never written to a log). QuotaBar calls the same `claude.ai` usage endpoint Settings → Usage uses and shows Current session (AC), This week (AT), and Fable this week (AF) when that window is in the payload. The menu bar prints them as `AC 19  AT 82  AF 94`. A missing window, including Fable on non-Max plans, is left out. There is no plain usage-percent file to read. Claude Code oauth (`Claude Code-credentials`, `~/.claude/.credentials.json`) is only a fallback when that login already exists. A terminal `claude` login is not required.
 - Memory: local Mach VM statistics and physical RAM; no extra permission or entitlement
 - CPU uses local Mach processor ticks. Core counts come from runtime sysctl values and core groups use the system's processor topology.
 - Google: only the already-signed-in Antigravity CLI's read-only `/usage` JSON, specifically `command.data.groups`. QuotaBar does not discover Google credentials, log in, read Google auth files or Keychain, invoke `gemini`, or call another quota endpoint. See GO below.
@@ -45,11 +43,13 @@ Later launches: just double-click `Start QuotaBar.command` again.
 
 If ChatGPT shows `—`, run `codex login` once in Terminal, then click Refresh.
 
-If Claude stays under Connect, open Claude Desktop while signed in, then click Refresh. The first read can ask for the Keychain item Claude Safe Storage — click **Allow**, not Always Allow (Always Allow trusts `/usr/bin/security` for every app). QuotaBar asks once per launch. After Deny or a timed-out prompt it does not ask again until you click Refresh. Pasting Claude Code credentials is optional. A connected account leaves Connect and shows in Usage, including **AC**, **AT**, and **AF** on the menu bar.
-
 Plug in a USB / Thunderbolt disk and it appears in the panel; eject it and it disappears. Hide Time Machine or VM disks from the panel — they stay off the bar until you Show them again.
 
 The bar marks high utilization in orange or red (85%+ services, 90%+ disks / RAM, and sustained 90%+ CPU).
+
+## 1.8.33 (build 45) — Remove Claude quota polling
+
+Removed the Claude usage provider, local credential and session reads, OAuth refresh, and quota displays. The Antigravity **Claude and GPT models** group continues to show quotas supplied by Antigravity.
 
 ## 1.8.32 — GO under high load
 
@@ -73,6 +73,8 @@ A dedicated 3-second timer reads `host_processor_info(PROCESSOR_CPU_LOAD_INFO)`.
 
 Run `bash QuotaBarTests/run.sh` for offline regressions and `bash QuotaBarTests/check-cpu.sh` for a live sampler check without starting QuotaBar. Use `QUOTABAR_TEST_OUT`, `QUOTABAR_CPU_CHECK_OUT`, and `QUOTABAR_MODULE_CACHE` to choose output locations.
 
+Set `QUOTABAR_TEST_NO_PROCESS_TERMINATION=1` to skip the GO tests that terminate synthetic child processes. The GO stale-state checks still exercise a simulated timeout.
+
 ## 1.8.25 — GO (Google / Antigravity)
 
 The only GO source is the [official Antigravity model quota command](https://antigravity.google/docs/cli/commands/usage/) (`/quota` is its alias):
@@ -86,7 +88,7 @@ This Mini1 path is intentionally absolute; no PATH search or alternate provider 
 - The official value is `remaining_fraction` (0–1). Each bucket's **used % = 100 × (1 − remaining_fraction)**, rounded to the nearest whole percent for display. **Left** is its complementary remaining percentage. GO follows existing service colors: orange at 85% used, red at 95% used.
 - **GO** shows distinct **5h** and **W** used figures, independently colored. Each comes from the corresponding `window: "5h"` or `window: "weekly"` bucket in **Gemini Models**. GO never shows a blended value or borrows a number from any other window or group. A missing or ambiguous period shows a dash without hiding a valid other period.
 - The panel puts **Current usage (5h)** above **Weekly limit** for each group. Each supplied row has its own labeled **used** and **left** percentages and reset; a missing row says **Not provided**, without a number or reset. UTC `reset_time` is shown as local date and time with timezone; the machine timezone is unchanged. Hover a row for its official name and bucket ID. The tooltip and copied summary show the same details; additional official buckets remain separately labeled.
-- **Gemini 4 Argon** stays separate. When it returns only weekly, its current row says **Not provided**. If a named group returns an empty bucket array, both rows say **Not provided**, without affecting valid figures from other groups. **Claude and GPT models** is explicitly Antigravity-only, never Claude AC/AT/AF or Codex O. Neither group drives GO. Group descriptions are available on hover; quota for individual models is not invented.
+- **Gemini 4 Argon** stays separate. When it returns only weekly, its current row says **Not provided**. If a named group returns an empty bucket array, both rows say **Not provided**, without affecting valid figures from other groups. **Claude and GPT models** shows the shared quota reported by Antigravity. Neither group drives GO. Group descriptions are available on hover; quota for individual models is not invented.
 - `/credits`, AI Studio / API-key billing, token totals, human-readable `response`, and raw request counters are **not** used to calculate GO.
 - If GO has yet to succeed in this app session, a failed query shows both periods as dashes and the panel as **Unavailable**. If other groups are valid but Gemini Models has no unambiguous 5h/weekly window, those groups remain visible. After a successful query, any subsequent process or parsing failure marks the previous readings stale. Restore the existing CLI/session separately, then click **Refresh**.
 - GO runs on the existing 90-second service refresh cadence with at most one GO query running at a time. Output is memory-only and capped at 1 MiB. Raw stdout/stderr and credentials are never logged or persisted by this feature.
@@ -105,7 +107,7 @@ QUOTABAR_MEMORY_CHECK_OUT="$BASE/candidate/quotabar-memory-check" \
 QUOTABAR_SDK=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk \
   QUOTABAR_MODULE_CACHE="$CACHE" bash QuotaBarTests/build-candidate.sh
 QUOTABAR_SDK=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk \
-  QUOTABAR_MODULE_CACHE="$CACHE" bash QuotaBarTests/check-google.sh
+  QUOTABAR_GOOGLE_CHECK_OUT_DIR="$BASE/candidate" QUOTABAR_MODULE_CACHE="$CACHE" bash QuotaBarTests/check-google.sh
 # Optional: same check-google.sh command with --live runs /usage once.
 ```
 
@@ -113,7 +115,7 @@ QUOTABAR_SDK=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk \
 
 Mini1's current default CLT 6.4 / macOS 27 SDK is missing the `SwiftUIMacros` plugin needed by existing `@State` code. The commands above explicitly select the already-installed macOS 26.5 SDK for this process only. `QUOTABAR_SDK` is also supported by the normal launcher, without changing `xcode-select`, installing tools, or weakening a check. The default SDK 27 build remains an environment blocker; successful compilation against SDK 26.5 does not prove that SDK 27 is fixed. Compiler caches use canonical absolute paths to avoid duplicate-module errors from mixing `worktree/../candidate` with `candidate`.
 
-Tests use a synthetic, non-account fixture of the official envelope, malformed/error fixtures, and local fake processes for timeout, exit, size, stdin, and environment behavior; they do not call a network or access credentials. Existing AC/AT/AF, O, G, disk, RAM, and panel-fit regression checks still run. A component-only renderer and optional live Google smoke check are described in `QuotaBarTests/check-google.sh`; neither starts a menu-bar instance. Offline render evidence does not constitute full-app interaction acceptance or independent human review.
+Tests use a synthetic, non-account fixture of the official envelope, malformed/error fixtures, and local fake processes for timeout, exit, size, stdin, and environment behavior; they do not call a network or access credentials. The test suite also covers O, G, disk, RAM, CPU, and panel fit. A component-only renderer and optional live Google smoke check are described in `QuotaBarTests/check-google.sh`; neither starts a menu-bar instance. Offline render evidence does not constitute full-app interaction acceptance or independent human review.
 
 The upgrade is additive and reversible with `git revert <GO-upgrade-commit>` after review (base `d17b76a2b93e0a8c1e40675f86d3f5caf4382941`). No Google credential or quota state is migrated. Candidate files are separate from the installed 1.8.24 app; reverting the code does not require touching that running app. Commit / push / PR are not deployment or approval to replace it.
 

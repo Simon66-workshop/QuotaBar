@@ -1,7 +1,7 @@
 import Foundation
 
 enum LaneKey: String, CaseIterable, Identifiable {
-    case grok, cursor, bot, gpt, claude, google
+    case grok, cursor, bot, gpt, google
     var id: String { rawValue }
 
     var title: String {
@@ -10,7 +10,6 @@ enum LaneKey: String, CaseIterable, Identifiable {
         case .cursor: "Cursor"
         case .bot: "Grok Bot"
         case .gpt: "ChatGPT"
-        case .claude: "Claude"
         case .google: "Google / Antigravity"
         }
     }
@@ -21,7 +20,6 @@ enum LaneKey: String, CaseIterable, Identifiable {
         case .cursor: "C"
         case .bot: "B"
         case .gpt: "O"
-        case .claude: "A"
         case .google: "GO"
         }
     }
@@ -38,7 +36,6 @@ enum LaneKey: String, CaseIterable, Identifiable {
         case .cursor: "month"
         case .bot: "week"
         case .gpt: "cap"
-        case .claude: "5h"
         case .google: "—"
         }
     }
@@ -52,23 +49,6 @@ struct LaneDetail: Identifiable {
     var id: String { label }
     var label: String
     var usedPct: Double
-    /// Local reset phrase, e.g. `resets Thu 12:10 AM`. Omitted when the payload has no timestamp.
-    var reset: String? = nil
-    /// Menu-bar token. Claude uses AC / AT / AF. Nil stays off the bar.
-    var mark: String? = nil
-    /// Window column (`5h`, `week`) for a marked figure.
-    var window: String? = nil
-
-    /// Same 85 / 95 bands as `Lane.used`.
-    var shownPct: Int {
-        Int(min(100, max(0, usedPct.rounded())))
-    }
-
-    var tone: Tone {
-        if shownPct >= 95 { return .crit }
-        if shownPct >= 85 { return .warn }
-        return .ok
-    }
 }
 
 struct Lane: Identifiable {
@@ -82,7 +62,7 @@ struct Lane: Identifiable {
     var details: [LaneDetail]
     /// Window column. Defaults to the lane's short label (`5h`, `week`, …).
     var window: String
-    /// Official Antigravity groups. Kept separate from Claude's marked figures.
+    /// Official Antigravity groups.
     var googleGroups: [GoogleQuotaGroup] = []
     var googleLastSuccessAt: Date?
     var googleRefreshFailure: String?
@@ -104,13 +84,13 @@ struct Lane: Identifiable {
         return [primary] + googleGroups.filter { $0.id != primary.id }
     }
 
-    /// Shared by tooltip and Copy; every official group stays under Google, never AC/O.
+    /// Shared by tooltip and Copy; every official group stays under Google.
     var googleSummaryLines: [String] {
         guard key == .google else { return [] }
         var lines = ["GO Google / Antigravity · \(sub)"]
         if let googleStaleNote { lines.append(googleStaleNote) }
         for group in googleDisplayGroups {
-            lines.append("Antigravity · \(group.name)\(group.name == "Claude and GPT models" ? " (not Claude AC/AT/AF or Codex O)" : "")")
+            lines.append("Antigravity · \(group.name)\(group.name == "Claude and GPT models" ? " (Antigravity only)" : "")")
             for period in GoogleQuotaPeriod.allCases {
                 if let bucket = group.bucket(for: period) {
                     lines.append("  \(period.title) · \(bucket.summary)")
@@ -524,9 +504,8 @@ struct Snapshot {
     }
 
     /// One group per provider, disk, RAM, or CPU, joined later with ` · `.
-    /// A Claude lane that has AC / AT / AF marks is one group of compact tokens
-    /// (`AC 19  AT 82  AF 94`). Grok stays `G 21` (the shared pool). Cursor and
-    /// Grok Bot are dropped. GO has independently colored 5h and weekly figures.
+    /// G represents the shared Grok, Cursor, and Grok Bot pool.
+    /// GO has independently colored 5h and weekly figures.
     static func barGroups(
         lanes: [Lane], disks: [DiskVolume], hiddenDisks: [DiskVolume] = [],
         memory: MemoryUsage? = nil, cpu: CpuUsage = CpuUsage()
@@ -541,13 +520,6 @@ struct Snapshot {
                     let prefix = period == .current ? "GO " : ""
                     let tone = lane.isGoogleStale ? .ok : bucket?.tone ?? .error
                     return BarToken(text: "\(prefix)\(period.barMark):\(value)", tone: tone)
-                })
-                continue
-            }
-            let marked = lane.details.filter { $0.mark != nil }
-            if !marked.isEmpty {
-                groups.append(marked.map { detail in
-                    BarToken(text: "\(detail.mark ?? "") \(detail.shownPct)", tone: detail.tone)
                 })
                 continue
             }
@@ -612,22 +584,6 @@ struct CodexAuth: Equatable {
 
     var isStale: Bool {
         expiresAt.timeIntervalSinceNow < 60
-    }
-
-    var canRefresh: Bool {
-        !refresh.isEmpty
-    }
-}
-
-struct ClaudeAuth: Equatable {
-    var access: String
-    var refresh: String
-    var expiresAt: Date
-    var subscription: String
-    var tier: String
-
-    var isStale: Bool {
-        expiresAt.timeIntervalSinceNow < 90
     }
 
     var canRefresh: Bool {
