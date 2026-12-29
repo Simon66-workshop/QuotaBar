@@ -1,6 +1,6 @@
-# QuotaBar 1.8.32
+# QuotaBar 1.8.34
 
-Mac menu bar extra for live usage. **G** is the shared weekly pool (X Subscription Super: Grok, Cursor, and Grok Bot). **GO** is Google Gemini model quota from the official Antigravity CLI. The bar also shows ChatGPT / Codex, local and external disks, RAM, and CPU.
+Mac menu bar extra for live usage. **G** is the shared weekly pool (X Subscription Super: Grok, Cursor, and Grok Bot). **GO** is Google Gemini model quota from the official Antigravity CLI. The bar also shows ChatGPT / Codex, local and external disks, RAM, CPU, and GPU.
 
 **Do not open `QuotaBar.xcodeproj`.** That path is retired.
 
@@ -22,13 +22,14 @@ QuotaBar appears on the right of the menu bar. Existing unconnected services sta
 - **E0, E1, E2…** external disks by total capacity, largest first (e.g. `E0 30 · E1 88`)
 - **M** local RAM used % (for example, `M 63%`)
 - **CPU** total local CPU utilization (for example, `CPU 23%`)
+- **GPU** total local GPU utilization (for example, `GPU 42%`)
 
 Cursor and Grok Bot are not separate bar, tooltip, or panel items.
 
 - **Left-click** the bar → glass panel (details, connect, hide disks)
 - **Right-click** the bar → short native menu (refresh / copy / alerts / quit)
 
-The panel header should say **v1.8.32** (build **44**). For the local CPU review, use the separate compile-only candidate.
+The panel header shows **v1.8.34**. This release is build **46**.
 
 Later launches: just double-click `Start QuotaBar.command` again.
 
@@ -38,6 +39,7 @@ Later launches: just double-click `Start QuotaBar.command` again.
 - ChatGPT: `~/.codex/auth.json` after `codex login` (refreshes the token itself)
 - Memory: local Mach VM statistics and physical RAM; no extra permission or entitlement
 - CPU uses local Mach processor ticks. Core counts come from runtime sysctl values and core groups use the system's processor topology.
+- GPU uses the local IOKit `IOAccelerator` performance statistics without sudo.
 - Google: only the already-signed-in Antigravity CLI's read-only `/usage` JSON, specifically `command.data.groups`. QuotaBar does not discover Google credentials, log in, read Google auth files or Keychain, invoke `gemini`, or call another quota endpoint. See GO below.
 - Disks: mounted local + external volumes (auto add/remove), capacity, read/write rate, status
 
@@ -45,7 +47,13 @@ If ChatGPT shows `—`, run `codex login` once in Terminal, then click Refresh.
 
 Plug in a USB / Thunderbolt disk and it appears in the panel; eject it and it disappears. Hide Time Machine or VM disks from the panel — they stay off the bar until you Show them again.
 
-The bar marks high utilization in orange or red (85%+ services, 90%+ disks / RAM, and sustained 90%+ CPU).
+The bar marks high utilization in orange or red (85%+ services, 90%+ disks / RAM, and sustained 90%+ CPU or GPU).
+
+## 1.8.34 (build 46) — GPU utilization
+
+GPU appears after CPU in the bar and native menu. The glass panel shows total, renderer, and tiler utilization, plus used and allocated GPU memory in binary GB when the driver reports those values. The sampler reads `PerformanceStatistics` on a background queue every three seconds on the CPU timer. When several accelerators report a total, the highest `Device Utilization %` wins and all details come from that accelerator. If no total is reported, the first accelerator with any optional readings supplies the details.
+
+The bar shows `GPU —` when the total is unavailable. Optional details use dashes for missing values. As with CPU, two consecutive samples at or above 90% turn the number orange, and two at or above 96% turn it red. Run `bash QuotaBarTests/check-gpu.sh` to verify parsing and take a live sample without starting QuotaBar. `QUOTABAR_GPU_CHECK_OUT` and `QUOTABAR_MODULE_CACHE` set the output and cache locations.
 
 ## 1.8.33 (build 45) — Remove Claude quota polling
 

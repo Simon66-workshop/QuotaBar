@@ -42,7 +42,7 @@ func runGoogleChecks() {
     func unknown(_ lane: Lane, _ message: String) {
         check(lane.key == .google && lane.tone == .error && lane.usedPct == nil && lane.remainingPct == nil,
               message + " fails closed, not zero/stale")
-        check(lane.showsOnBar && Snapshot.assemble([lane]).menuTitle == "GO 5h:—  W:— · M — · CPU —", message + " has no GO figures")
+        check(lane.showsOnBar && Snapshot.assemble([lane]).menuTitle == "GO 5h:—  W:— · M — · CPU — · GPU —", message + " has no GO figures")
     }
 
     let lane = GoogleUsage.parse(fixture)
@@ -199,7 +199,7 @@ func runGoogleChecks() {
         .used(.grok, percent: 21, sub: "shared"), .used(.gpt, percent: 15, sub: "cap"), lane
     ])
     check(preserved.barTitle(disks: [], memory: MemoryUsage(usedBytes: 55, totalBytes: 100))
-          == "G 21 · O 15 · GO 5h:80  W:25 · M 55% · CPU —", "GO preserves existing G/O/RAM formatting and ordering")
+          == "G 21 · O 15 · GO 5h:80  W:25 · M 55% · CPU — · GPU —", "GO preserves existing G/O/RAM formatting and ordering")
     check(!LaneKey.google.foldedIntoGrok, "GO never shares Grok pool")
     check(GoogleUsage.executable == "/Volumes/2T扩展盘/Agent文件/gemini-cli/antigravity/bin/agy"
           && GoogleUsage.arguments == ["-p", "/usage", "--output-format", "json"],

@@ -23,6 +23,7 @@ final class UsageStore: ObservableObject {
     @Published private(set) var diskLists = DiskLists()
     @Published var memory: MemoryUsage?
     @Published private(set) var cpu = CpuUsage()
+    @Published private(set) var gpu = GpuUsage()
     @Published var ignoredIDs: Set<String>
     @Published var expandedDiskID: String?
     @Published var diskHealth: [String: DiskHealth] = [:]
@@ -40,6 +41,8 @@ final class UsageStore: ObservableObject {
     private var diskTimer: AnyCancellable?
     private var cpuTimer: AnyCancellable?
     private var cpuMonitor = CpuMonitor()
+    private let gpuQueue = DispatchQueue(label: "app.quotabar.gpu", qos: .utility)
+    private var gpuSampleInFlight = false
     private var lastAlert: [LaneKey: Int] = [:]
     private var lastDiskAlert: [String: Int] = [:]
     private var authWatchers: [DispatchSourceFileSystemObject] = []
@@ -72,6 +75,7 @@ final class UsageStore: ObservableObject {
         }
         tickDisks()
         tickCpu()
+        tickGpu()
         Task {
             await refresh()
             if TokenReader.loadGrokAuth() == nil, TokenReader.grokAuthIsGhost(), !loginInProgress {
@@ -92,6 +96,7 @@ final class UsageStore: ObservableObject {
             .autoconnect()
             .sink { [weak self] _ in
                 self?.tickCpu()
+                self?.tickGpu()
             }
     }
 
@@ -223,6 +228,7 @@ final class UsageStore: ObservableObject {
         lines.append("Memory: \(memory?.barLabel ?? "M —") · \(memory?.sizeLabel ?? "Unavailable")")
         lines.append(cpu.summary)
         if let averages = cpu.averageLine { lines.append(averages) }
+        lines.append("\(gpu.summary) · \(gpu.engineLabel) · GPU memory (used / allocated) \(gpu.memoryLabel)")
         let letters = diskLists.letters
         for disk in disks {
             lines.append("\(letters[disk.id, default: "D"]) \(disk.name): \(Int(disk.usedPct.rounded()))% — \(disk.sizeLabel) · \(disk.statusLabel) · \(disk.rateLabel)")
@@ -538,6 +544,20 @@ final class UsageStore: ObservableObject {
         let topologyChanged = next.topology != cpu.topology
         cpu = next
         if topologyChanged { requestPanelRelayout() }
+    }
+
+    private func tickGpu() {
+        guard !gpuSampleInFlight else { return }
+        gpuSampleInFlight = true
+        let previous = gpu
+        gpuQueue.async { [weak self] in
+            let next = GpuMonitor.snapshot(previous: previous)
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.gpuSampleInFlight = false
+                if next != self.gpu { self.gpu = next }
+            }
+        }
     }
 
     private func tickDisks() {

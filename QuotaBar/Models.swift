@@ -436,6 +436,31 @@ struct CpuUsage: Equatable {
     }
 }
 
+struct GpuUsage: Equatable, Sendable {
+    var totalPercent: Double? = nil
+    var rendererPercent: Double? = nil
+    var tilerPercent: Double? = nil
+    var usedBytes: UInt64? = nil
+    var allocatedBytes: UInt64? = nil
+    var tone: Tone = .empty
+
+    var percentLabel: String? { Self.percentLabel(totalPercent) }
+    var barLabel: String { "GPU \(percentLabel ?? "—")" }
+    var summary: String { "GPU \(percentLabel ?? "Unavailable")" }
+    var engineLabel: String {
+        "Renderer \(Self.percentLabel(rendererPercent) ?? "—") · Tiler \(Self.percentLabel(tilerPercent) ?? "—")"
+    }
+    var memoryLabel: String { "\(Self.sizeLabel(usedBytes)) / \(Self.sizeLabel(allocatedBytes))" }
+
+    private static func percentLabel(_ percent: Double?) -> String? {
+        percent.map { String(format: "%.0f%%", $0.rounded()) }
+    }
+
+    private static func sizeLabel(_ bytes: UInt64?) -> String {
+        bytes.map { String(format: "%.1f GB", Double($0) / 1_073_741_824) } ?? "—"
+    }
+}
+
 struct Snapshot {
     private var byKey: [LaneKey: Lane]
     var fetchedAt: Date
@@ -492,23 +517,25 @@ struct Snapshot {
     }
 
     func barGroups(
-        disks: [DiskVolume], hiddenDisks: [DiskVolume] = [], memory: MemoryUsage? = nil, cpu: CpuUsage = CpuUsage()
+        disks: [DiskVolume], hiddenDisks: [DiskVolume] = [], memory: MemoryUsage? = nil,
+        cpu: CpuUsage = CpuUsage(), gpu: GpuUsage = GpuUsage()
     ) -> [[BarToken]] {
-        Self.barGroups(lanes: barLanes, disks: disks, hiddenDisks: hiddenDisks, memory: memory, cpu: cpu)
+        Self.barGroups(lanes: barLanes, disks: disks, hiddenDisks: hiddenDisks, memory: memory, cpu: cpu, gpu: gpu)
     }
 
     func barTitle(
-        disks: [DiskVolume], hiddenDisks: [DiskVolume] = [], memory: MemoryUsage? = nil, cpu: CpuUsage = CpuUsage()
+        disks: [DiskVolume], hiddenDisks: [DiskVolume] = [], memory: MemoryUsage? = nil,
+        cpu: CpuUsage = CpuUsage(), gpu: GpuUsage = GpuUsage()
     ) -> String {
-        Self.title(from: barGroups(disks: disks, hiddenDisks: hiddenDisks, memory: memory, cpu: cpu))
+        Self.title(from: barGroups(disks: disks, hiddenDisks: hiddenDisks, memory: memory, cpu: cpu, gpu: gpu))
     }
 
-    /// One group per provider, disk, RAM, or CPU, joined later with ` · `.
+    /// One group per provider, disk, RAM, CPU, or GPU, joined later with ` · `.
     /// G represents the shared Grok, Cursor, and Grok Bot pool.
     /// GO has independently colored 5h and weekly figures.
     static func barGroups(
         lanes: [Lane], disks: [DiskVolume], hiddenDisks: [DiskVolume] = [],
-        memory: MemoryUsage? = nil, cpu: CpuUsage = CpuUsage()
+        memory: MemoryUsage? = nil, cpu: CpuUsage = CpuUsage(), gpu: GpuUsage = GpuUsage()
     ) -> [[BarToken]] {
         var groups: [[BarToken]] = []
         for lane in lanes where !lane.key.foldedIntoGrok {
@@ -534,6 +561,7 @@ struct Snapshot {
         }
         groups.append([BarToken(text: memory?.barLabel ?? "M —", tone: memory?.tone ?? .empty)])
         groups.append([BarToken(text: cpu.barLabel, tone: cpu.tone)])
+        groups.append([BarToken(text: gpu.barLabel, tone: gpu.tone)])
         return groups
     }
 

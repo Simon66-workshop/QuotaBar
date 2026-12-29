@@ -67,8 +67,8 @@ let groups = Snapshot.barGroups(lanes: [
     ),
 ])
 let title = Snapshot.title(from: groups)
-check(title == "G 21 · O 15 · D 70 · E0 40 · M — · CPU —", "bar title \(title)")
-check(groups.count == 6, "groups \(groups.count)")
+check(title == "G 21 · O 15 · D 70 · E0 40 · M — · CPU — · GPU —", "bar title \(title)")
+check(groups.count == 7, "groups \(groups.count)")
 check(!title.contains("Chat"), "grok details stayed off the bar")
 check(!title.contains("C 40"), "cursor stayed off the bar")
 check(!title.contains("B 55"), "grok bot stayed off the bar")
@@ -76,8 +76,8 @@ check(LaneKey.cursor.foldedIntoGrok && LaneKey.bot.foldedIntoGrok, "cursor and b
 check(!LaneKey.grok.foldedIntoGrok && !LaneKey.gpt.foldedIntoGrok && !LaneKey.google.foldedIntoGrok, "other lanes stay separate")
 check(LaneKey.sharedPoolCaption == "Shared Grok + Cursor + Bot pool", "shared pool caption")
 
-check(Snapshot.title(from: Snapshot.barGroups(lanes: [Lane.error(.grok, message: "billing HTTP 401")], disks: [])) == "G — · M — · CPU —", "grok error stays on the bar")
-check(Snapshot.title(from: Snapshot.barGroups(lanes: [Lane.used(.cursor, percent: 40, sub: "month"), Lane.used(.bot, percent: 9, sub: "week")], disks: [])) == "M — · CPU —", "cursor and bot alone stay off the bar")
+check(Snapshot.title(from: Snapshot.barGroups(lanes: [Lane.error(.grok, message: "billing HTTP 401")], disks: [])) == "G — · M — · CPU — · GPU —", "grok error stays on the bar")
+check(Snapshot.title(from: Snapshot.barGroups(lanes: [Lane.used(.cursor, percent: 40, sub: "month"), Lane.used(.bot, percent: 9, sub: "week")], disks: [])) == "M — · CPU — · GPU —", "cursor and bot alone stay off the bar")
 
 runDiskLetterChecks()
 runMemoryChecks()
@@ -121,7 +121,7 @@ func runDiskLetterChecks() {
     check(DiskVolume.assignedLetters(in: [small]) == ["s": "E0"], "one external starts at E0")
     check(DiskVolume.assignedLetters(in: [large, internalDisk, small, image]) ==
           ["l": "E0", "s": "E1", "d": "D", "i": "D"], "capacities rank only external disks")
-    check(Snapshot.vacant.barTitle(disks: [large, internalDisk, small]) == "D 70 · E0 95 · E1 88 · M — · CPU —",
+    check(Snapshot.vacant.barTitle(disks: [large, internalDisk, small]) == "D 70 · E0 95 · E1 88 · M — · CPU — · GPU —",
           "bar follows capacity order regardless of utilization")
 
     let alpha1 = disk("a1", "Alpha", large.totalBytes, 30)
@@ -133,13 +133,13 @@ func runDiskLetterChecks() {
     check(letters["a1"] == "E0" && letters["a2"] == "E1", "equal capacity and name use ID order")
     check(DiskVolume.assignedLetters(in: [beta, alpha1, small, alpha2, large, internalDisk]) == letters,
           "shuffling the same mounted disks preserves letters")
-    check(Snapshot.vacant.barTitle(disks: mounted) == "D 70 · E0 30 · E1 40 · E2 95 · E3 99 · M — · CPU —",
+    check(Snapshot.vacant.barTitle(disks: mounted) == "D 70 · E0 30 · E1 40 · E2 95 · E3 99 · M — · CPU — · GPU —",
           "bar takes the largest four external disks")
 
     let visible = mounted.filter { $0.id != alpha1.id }
     let hidden = [alpha1]
     check(DiskVolume.assignedLetters(in: visible + hidden) == letters, "visible and hidden disks share the mounted numbering")
-    check(Snapshot.vacant.barTitle(disks: visible, hiddenDisks: hidden) == "D 70 · E1 40 · E2 95 · E3 99 · M — · CPU —",
+    check(Snapshot.vacant.barTitle(disks: visible, hiddenDisks: hidden) == "D 70 · E1 40 · E2 95 · E3 99 · M — · CPU — · GPU —",
           "hiding E0 keeps other numbers and skips its bar token")
 
     let many = (0...10).map { disk("disk-\($0)", "External", Int64($0 + 1) * small.totalBytes, 30) }
@@ -162,17 +162,18 @@ func runMemoryChecks() {
     check(MemoryUsage(usedBytes: 101, totalBytes: 100).shownPct == 100, "RAM percentage clamps to 100")
     check(MemoryUsage(usedBytes: 0, totalBytes: 0).usedPct == 0, "zero denominator is safe")
     let ramOnly = Snapshot.barGroups(lanes: [], disks: [], memory: memory)
-    check(ramOnly == [[.init(text: "M 63%", tone: .ok)], [.init(text: "CPU —", tone: .empty)]],
-          "RAM and CPU slots appear without linked accounts or disks")
-    check(Snapshot.title(from: Snapshot.barGroups(lanes: [], disks: [])) == "M — · CPU —", "failed RAM sample is unknown, not zero")
-    check(Snapshot.vacant.barTitle(disks: [], memory: memory) == "M 63% · CPU —", "snapshot forwards RAM to the status title")
+    check(ramOnly == [
+        [.init(text: "M 63%", tone: .ok)], [.init(text: "CPU —", tone: .empty)], [.init(text: "GPU —", tone: .empty)],
+    ], "RAM, CPU and GPU slots appear without linked accounts or disks")
+    check(Snapshot.title(from: Snapshot.barGroups(lanes: [], disks: [])) == "M — · CPU — · GPU —", "failed RAM sample is unknown, not zero")
+    check(Snapshot.vacant.barTitle(disks: [], memory: memory) == "M 63% · CPU — · GPU —", "snapshot forwards RAM to the status title")
     let disk = DiskVolume(
         id: "ram-test", name: "System", path: "/", kind: .internalDrive,
         totalBytes: 100, freeBytes: 30, usedPct: 70, readBps: 0, writeBps: 0,
         isReadOnly: false, isRoot: true, justChanged: nil, suggestedIgnore: false, ignoreHint: nil
     )
     let combined = Snapshot.barGroups(lanes: [.used(.grok, percent: 21, sub: "week")], disks: [disk], memory: memory)
-    check(Snapshot.title(from: combined) == "G 21 · D 70 · M 63% · CPU —", "RAM preserves provider and disk token order")
+    check(Snapshot.title(from: combined) == "G 21 · D 70 · M 63% · CPU — · GPU —", "RAM preserves provider and disk token order")
 }
 
 func runCpuChecks() {
@@ -208,8 +209,12 @@ func runCpuChecks() {
           "first or failed CPU interval retains topology and reports unavailable usage")
     check(CpuUsage(totalPercent: 0).barLabel == "CPU 0%", "a measured zero CPU remains distinct from unavailable")
     let memory = MemoryUsage(usedBytes: 63, totalBytes: 100)
-    check(Snapshot.vacant.barTitle(disks: [], memory: memory, cpu: cpu) == "M 63% · CPU 23%",
+    check(Snapshot.vacant.barTitle(disks: [], memory: memory, cpu: cpu) == "M 63% · CPU 23% · GPU —",
           "CPU appends after RAM")
+    let gpu = GpuUsage(totalPercent: 96, tone: .crit)
+    let groups = Snapshot.vacant.barGroups(disks: [], memory: memory, cpu: cpu, gpu: gpu)
+    check(Snapshot.title(from: groups) == "M 63% · CPU 23% · GPU 96%"
+          && groups.last == [.init(text: "GPU 96%", tone: .crit)], "GPU appends after CPU with its own tone")
     for (current, previous, expected) in [
         (99.0, nil, Tone.ok), (99, 89.9, .ok), (90, 90, .warn),
         (96, 95.9, .warn), (96, 96, .crit), (89.9, 100, .ok),
