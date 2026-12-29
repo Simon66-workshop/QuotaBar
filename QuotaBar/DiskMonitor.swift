@@ -5,8 +5,8 @@ import Foundation
 import IOKit
 
 /// Mount list comes from FileManager / NSWorkspace.
-/// Per-disk I/O comes from IOBlockStorageDriver Statistics — only while the panel is open.
-/// Topology is rebuilt on IOKit match/terminate + mount/wake, never on a 90s poll.
+/// Mount notifications run on the main queue. Capacity snapshots and health
+/// checks run off-main and only use local state.
 final class DiskMonitor {
     static let shared = DiskMonitor()
 
@@ -18,39 +18,24 @@ final class DiskMonitor {
         shared.stop()
     }
 
-    static func snapshot(includeIO: Bool) -> [DiskVolume] {
-        shared.snapshot(includeIO: includeIO)
+    static func snapshot() -> [DiskVolume] {
+        shared.snapshot()
     }
 
     static func health(uuid: String, path: String) -> DiskHealth {
         shared.health(uuid: uuid, path: path)
     }
 
-    static func setLiveIO(_ on: Bool) {
-        shared.liveIO = on
-        if !on {
-            shared.releaseTopology()
-        }
-    }
-
-    private var lastBytes: [String: (r: UInt64, w: UInt64, t: Date)] = [:]
     private var observers: [NSObjectProtocol] = []
-    private var drivers: [io_object_t] = []
-    private var driverNames: [[String]] = []
     private var onChange: (() -> Void)?
 
     private var notifyPort: IONotificationPortRef?
     private var addedIter: io_iterator_t = 0
     private var removedIter: io_iterator_t = 0
 
-    /// uuid -> (path, candidate BSD names including physical parents)
-    private var bsdCache: [String: (path: String, names: [String])] = [:]
-    private var hintCache: [String: String] = [:]
     private var rebuildWork: DispatchWorkItem?
     private var daSession: DASession?
     private var daReady = false
-    private var liveIO = false
-    private var kindCache: [String: DiskKind] = [:]
 
     private init() {}
 
@@ -82,13 +67,7 @@ final class DiskMonitor {
         rebuildWork?.cancel()
         rebuildWork = nil
         disarmIOKitNotifications()
-        releaseTopology()
         onChange = nil
-        bsdCache.removeAll()
-        hintCache.removeAll()
-        kindCache.removeAll()
-        lastBytes.removeAll()
-        liveIO = false
         if let session = daSession {
             DASessionSetDispatchQueue(session, nil)
         }
@@ -108,20 +87,13 @@ final class DiskMonitor {
     private func scheduleRebuild() {
         rebuildWork?.cancel()
         let work = DispatchWorkItem { [weak self] in
-            guard let self else { return }
-            if self.liveIO {
-                self.rebuildTopology()
-            } else {
-                self.releaseTopology()
-            }
-            self.kindCache.removeAll()
-            self.onChange?()
+            self?.onChange?()
         }
         rebuildWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: work)
     }
 
-    func snapshot(includeIO: Bool) -> [DiskVolume] {
+    func snapshot() -> [DiskVolume] {
         let keys: [URLResourceKey] = [
             .volumeNameKey,
             .volumeLocalizedNameKey,
@@ -141,12 +113,7 @@ final class DiskMonitor {
             options: [.skipHiddenVolumes]
         ) ?? []
 
-        // Panel closed: never touch IOKit handles.
-        if includeIO, drivers.isEmpty {
-            rebuildTopology()
-        }
-        let io = includeIO ? readIO() : [:]
-        let now = Date()
+        let session = DASessionCreate(kCFAllocatorDefault)
         var seen = Set<String>()
         var out: [DiskVolume] = []
 
@@ -169,29 +136,8 @@ final class DiskMonitor {
             if seen.contains(uuid) { continue }
             seen.insert(uuid)
 
-            let kind: DiskKind
-            if let cached = kindCache[uuid] {
-                kind = cached
-            } else {
-                kind = classify(url: url, values: values)
-                kindCache[uuid] = kind
-            }
-            let hint = ignoreHint(name: name, url: url, uuid: uuid)
-
-            var readBps = 0.0
-            var writeBps = 0.0
-            if includeIO, let counters = counters(for: url.path, uuid: uuid, io: io) {
-                if let prev = lastBytes[uuid] {
-                    let dt = now.timeIntervalSince(prev.t)
-                    if dt > 0.2 {
-                        let dr = counters.r >= prev.r ? counters.r - prev.r : 0
-                        let dw = counters.w >= prev.w ? counters.w - prev.w : 0
-                        readBps = Double(dr) / dt
-                        writeBps = Double(dw) / dt
-                    }
-                }
-                lastBytes[uuid] = (counters.r, counters.w, now)
-            }
+            let kind = classify(url: url, values: values, session: session)
+            let hint = ignoreHint(name: name, url: url)
 
             out.append(DiskVolume(
                 id: uuid,
@@ -201,8 +147,6 @@ final class DiskMonitor {
                 totalBytes: total,
                 freeBytes: max(0, free),
                 usedPct: usedPct,
-                readBps: readBps,
-                writeBps: writeBps,
                 isReadOnly: values.volumeIsReadOnly == true,
                 isRoot: values.volumeIsRootFileSystem == true,
                 justChanged: nil,
@@ -211,10 +155,6 @@ final class DiskMonitor {
             ))
         }
 
-        lastBytes = lastBytes.filter { key, _ in seen.contains(key) }
-        bsdCache = bsdCache.filter { key, _ in seen.contains(key) }
-        hintCache = hintCache.filter { key, _ in seen.contains(key) }
-        kindCache = kindCache.filter { key, _ in seen.contains(key) }
         return out
     }
 
@@ -234,8 +174,7 @@ final class DiskMonitor {
         return false
     }
 
-    private func ignoreHint(name: String, url: URL, uuid: String) -> String? {
-        if let cached = hintCache[uuid] { return cached.isEmpty ? nil : cached }
+    private func ignoreHint(name: String, url: URL) -> String? {
         let n = name.lowercased()
         let p = url.path.lowercased()
         var hint: String?
@@ -252,7 +191,6 @@ final class DiskMonitor {
                 hint = "Time Machine"
             }
         }
-        hintCache[uuid] = hint ?? ""
         return hint
     }
 
@@ -277,49 +215,10 @@ final class DiskMonitor {
         }
     }
 
-    private func counters(
-        for path: String,
-        uuid: String,
-        io: [String: (r: UInt64, w: UInt64)]
-    ) -> (r: UInt64, w: UInt64)? {
-        let names = bsdNames(for: path, uuid: uuid)
-        for name in names {
-            if let c = io[name] { return c }
-        }
-        return nil
-    }
-
-    private func bsdNames(for path: String, uuid: String) -> [String] {
-        if let cached = bsdCache[uuid], cached.path == path {
-            return cached.names
-        }
-        var names: [String] = []
-        names.append(contentsOf: daNames(for: path))
-        var s = statfs()
-        if statfs(path, &s) == 0 {
-            let raw = mntfrom(&s)
-            var slice = raw.split(separator: "/").last.map(String.init) ?? raw
-            if slice.hasPrefix("/dev/") { slice = String(slice.dropFirst(5)) }
-            if slice.hasPrefix("disk") { names.append(slice) }
-            if let parent = wholeDisk(slice) { names.append(parent) }
-            names.append(contentsOf: physicalNames(from: slice))
-        }
-        if !uuid.isEmpty { names.append(uuid) }
-        var seen = Set<String>()
-        names = names.filter { seen.insert($0).inserted && !$0.isEmpty }
-        bsdCache[uuid] = (path, names)
-        return names
-    }
-
-    private func diskSession() -> DASession? {
-        if let daSession { return daSession }
-        daSession = DASessionCreate(kCFAllocatorDefault)
-        return daSession
-    }
-
     /// Volume appear / disappear / path change. Whole-disk noise is ignored.
     private func armDiskArbitration() {
-        guard let session = diskSession() else { return }
+        guard let session = DASessionCreate(kCFAllocatorDefault) else { return }
+        daSession = session
         DASessionSetDispatchQueue(session, DispatchQueue.main)
         DARegisterDiskAppearedCallback(session, nil, { disk, _ in
             guard DiskMonitor.hasVolume(disk) else { return }
@@ -354,15 +253,14 @@ final class DiskMonitor {
     }
 
     /// Fixed + External PCI-E / USB SSDs are external. Do not require ejectable.
-    private func classify(url: URL, values: URLResourceValues) -> DiskKind {
-        if let kind = daKind(url) { return kind }
+    private func classify(url: URL, values: URLResourceValues, session: DASession?) -> DiskKind {
+        if let session, let kind = daKind(url, session: session) { return kind }
         if values.volumeIsInternal == false { return .external }
         if values.volumeIsEjectable == true || values.volumeIsRemovable == true { return .external }
         return .internalDrive
     }
 
-    private func daKind(_ url: URL) -> DiskKind? {
-        guard let session = diskSession() else { return nil }
+    private func daKind(_ url: URL, session: DASession) -> DiskKind? {
         let cfURL = url as CFURL
         guard let disk = DADiskCreateFromVolumePath(kCFAllocatorDefault, session, cfURL),
               let raw = DADiskCopyDescription(disk)
@@ -383,65 +281,6 @@ final class DiskMonitor {
             return deviceInternal ? .internalDrive : .external
         }
         return nil
-    }
-
-    /// DiskArbitration BSD + whole-disk name. More stable than peeling statfs
-    /// (`/dev/disk3s5` vs APFS container paths).
-    private func daNames(for path: String) -> [String] {
-        guard let session = diskSession() else { return [] }
-        let url = URL(fileURLWithPath: path, isDirectory: true) as CFURL
-        guard let disk = DADiskCreateFromVolumePath(kCFAllocatorDefault, session, url) else { return [] }
-        var names: [String] = []
-        if let cstr = DADiskGetBSDName(disk) {
-            let bsd = String(cString: cstr)
-            if bsd.hasPrefix("disk") { names.append(bsd) }
-            if let parent = wholeDisk(bsd) { names.append(parent) }
-        }
-        if let whole = DADiskCopyWholeDisk(disk), let cstr = DADiskGetBSDName(whole) {
-            let bsd = String(cString: cstr)
-            if bsd.hasPrefix("disk") { names.append(bsd) }
-        }
-        return names
-    }
-
-    private func wholeDisk(_ bsd: String) -> String? {
-        guard bsd.hasPrefix("disk"), let slice = bsd.range(of: "s", options: .backwards) else { return nil }
-        let after = bsd[slice.upperBound...]
-        guard !after.isEmpty, after.allSatisfy(\.isNumber) else { return nil }
-        return String(bsd[..<slice.lowerBound])
-    }
-
-    /// Walk IOMedia parents so APFS container slices (disk3s5) map to the
-    /// physical IOBlockStorageDriver (often disk0), not just the container.
-    private func physicalNames(from slice: String) -> [String] {
-        guard !slice.isEmpty else { return [] }
-        guard let matching = IOBSDNameMatching(kIOMainPortDefault, 0, slice) else { return [] }
-        let media = IOServiceGetMatchingService(kIOMainPortDefault, matching)
-        guard media != 0 else { return [] }
-        defer { IOObjectRelease(media) }
-
-        var names: [String] = []
-        var current = media
-        var depth = 0
-        while depth < 12 {
-            if let bsd = cfString(current, "BSD Name"), bsd.hasPrefix("disk") {
-                names.append(bsd)
-                if let parent = wholeDisk(bsd) { names.append(parent) }
-            }
-            var cls = [CChar](repeating: 0, count: 128)
-            if IOObjectGetClass(current, &cls) == KERN_SUCCESS {
-                let name = String(cString: cls)
-                if name.contains("IOBlockStorageDriver") { break }
-            }
-            var parent: io_object_t = 0
-            let kr = IORegistryEntryGetParentEntry(current, kIOServicePlane, &parent)
-            if current != media { IOObjectRelease(current) }
-            guard kr == KERN_SUCCESS, parent != 0 else { break }
-            current = parent
-            depth += 1
-        }
-        if current != media { IOObjectRelease(current) }
-        return names
     }
 
     private func armIOKitNotifications() {
@@ -513,89 +352,6 @@ final class DiskMonitor {
         }
     }
 
-    private func rebuildTopology() {
-        releaseTopology()
-        var iterator: io_iterator_t = 0
-        guard let matching = IOServiceMatching("IOBlockStorageDriver") else { return }
-        guard IOServiceGetMatchingServices(kIOMainPortDefault, matching, &iterator) == KERN_SUCCESS else { return }
-        defer { IOObjectRelease(iterator) }
-        var service = IOIteratorNext(iterator)
-        while service != 0 {
-            drivers.append(service)
-            driverNames.append(mediaNames(parent: service, depth: 0))
-            service = IOIteratorNext(iterator)
-        }
-    }
-
-    private func releaseTopology() {
-        for service in drivers { IOObjectRelease(service) }
-        drivers.removeAll()
-        driverNames.removeAll()
-    }
-
-    /// Single-key Statistics — never dump the whole registry entry.
-    private func readIO() -> [String: (r: UInt64, w: UInt64)] {
-        var out: [String: (r: UInt64, w: UInt64)] = [:]
-        for (index, service) in drivers.enumerated() {
-            guard let raw = IORegistryEntryCreateCFProperty(
-                service,
-                "Statistics" as CFString,
-                kCFAllocatorDefault,
-                0
-            )?.takeRetainedValue() as? [String: Any]
-            else { continue }
-            let read = uint64(raw["Bytes (Read)"]) ?? uint64(raw["BytesRead"]) ?? 0
-            let write = uint64(raw["Bytes (Written)"]) ?? uint64(raw["BytesWritten"]) ?? 0
-            let names = index < driverNames.count ? driverNames[index] : []
-            for bsd in names {
-                out[bsd] = (read, write)
-            }
-        }
-        return out
-    }
-
-    private func mediaNames(parent: io_object_t, depth: Int) -> [String] {
-        guard depth < 6 else { return [] }
-        var iterator: io_iterator_t = 0
-        guard IORegistryEntryGetChildIterator(parent, kIOServicePlane, &iterator) == KERN_SUCCESS else { return [] }
-        defer { IOObjectRelease(iterator) }
-        var names: [String] = []
-        var child = IOIteratorNext(iterator)
-        while child != 0 {
-            defer {
-                IOObjectRelease(child)
-                child = IOIteratorNext(iterator)
-            }
-            if let bsd = cfString(child, "BSD Name"), bsd.hasPrefix("disk") {
-                names.append(bsd)
-                if let parentDisk = wholeDisk(bsd) { names.append(parentDisk) }
-            }
-            if let uuid = cfString(child, "UUID"), !uuid.isEmpty {
-                names.append(uuid)
-            }
-            names.append(contentsOf: mediaNames(parent: child, depth: depth + 1))
-        }
-        var seen = Set<String>()
-        return names.filter { seen.insert($0).inserted }
-    }
-
-    private func cfString(_ service: io_object_t, _ key: String) -> String? {
-        guard let raw = IORegistryEntryCreateCFProperty(
-            service,
-            key as CFString,
-            kCFAllocatorDefault,
-            0
-        )?.takeRetainedValue()
-        else { return nil }
-        return raw as? String
-    }
-
-    private func uint64(_ value: Any?) -> UInt64? {
-        if let n = value as? NSNumber { return n.uint64Value }
-        if let n = value as? UInt64 { return n }
-        return nil
-    }
-
     /// One-shot SMART / bus / temperature. Never call from the 3s I/O timer.
     func health(uuid: String, path: String) -> DiskHealth {
         var smart = "SMART unavailable"
@@ -653,8 +409,8 @@ final class DiskMonitor {
         task.standardError = FileHandle.nullDevice
         do {
             try task.run()
-            task.waitUntilExit()
             let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            task.waitUntilExit()
             guard task.terminationStatus == 0, !data.isEmpty else { return nil }
             var fmt = PropertyListSerialization.PropertyListFormat.xml
             return try PropertyListSerialization.propertyList(from: data, options: [], format: &fmt) as? [String: Any]

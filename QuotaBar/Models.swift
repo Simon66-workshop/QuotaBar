@@ -218,8 +218,8 @@ struct DiskVolume: Identifiable, Equatable {
     var totalBytes: Int64
     var freeBytes: Int64
     var usedPct: Double
-    var readBps: Double
-    var writeBps: Double
+    var readBps: Double? = nil
+    var writeBps: Double? = nil
     var isReadOnly: Bool
     var isRoot: Bool
     var justChanged: String?
@@ -239,6 +239,7 @@ struct DiskVolume: Identifiable, Equatable {
         if isReadOnly { return "Read-only" }
         if usedPct >= 96 { return "Full" }
         if usedPct >= 90 { return "Almost full" }
+        guard let readBps, let writeBps else { return "—" }
         if readBps + writeBps >= 20_000_000 { return "Busy" }
         if readBps + writeBps < 50_000 { return "Idle" }
         return "OK"
@@ -249,8 +250,9 @@ struct DiskVolume: Identifiable, Equatable {
     }
 
     var rateLabel: String {
-        if readBps + writeBps < 50_000 { return "idle" }
-        return "↓ \(Self.rate(readBps))  ↑ \(Self.rate(writeBps))"
+        guard readBps != nil || writeBps != nil else { return "—" }
+        if let readBps, let writeBps, readBps + writeBps < 50_000 { return "idle" }
+        return "↓ \(readBps.map(Self.rate) ?? "—")  ↑ \(writeBps.map(Self.rate) ?? "—")"
     }
 
     var kindLabel: String { kind.rawValue }
@@ -281,8 +283,9 @@ struct DiskVolume: Identifiable, Equatable {
     }
 
     var rateShort: String {
-        if readBps + writeBps < 50_000 { return "—" }
-        return "↓\(Self.compact(readBps)) ↑\(Self.compact(writeBps))"
+        guard readBps != nil || writeBps != nil else { return "—" }
+        if let readBps, let writeBps, readBps + writeBps < 50_000 { return "—" }
+        return "↓\(readBps.map(Self.compact) ?? "—") ↑\(writeBps.map(Self.compact) ?? "—")"
     }
 
     static func bytes(_ n: Int64) -> String {
@@ -461,6 +464,36 @@ struct GpuUsage: Equatable, Sendable {
     }
 }
 
+enum MenuBarItem: String, CaseIterable, Identifiable {
+    case quotas, forwarder, egress, disks, cpu, gpu, memory
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .quotas: "各大模型额度（Codex / GO / Grok / Cursor）"
+        case .forwarder: "转发器状态灯"
+        case .egress: "出口 IP 健康灯"
+        case .disks: "磁盘空间"
+        case .cpu: "CPU 占用率"
+        case .gpu: "GPU 占用率"
+        case .memory: "内存占用"
+        }
+    }
+
+    private var preferenceKey: String { "qb.bar.\(rawValue)" }
+
+    static var all: Set<Self> { Set(allCases) }
+
+    static func enabled(in defaults: UserDefaults) -> Set<Self> {
+        Set(allCases.filter { defaults.object(forKey: $0.preferenceKey) as? Bool ?? true })
+    }
+
+    func setEnabled(_ enabled: Bool, in defaults: UserDefaults) {
+        defaults.set(enabled, forKey: preferenceKey)
+    }
+}
+
 struct Snapshot {
     private var byKey: [LaneKey: Lane]
     var fetchedAt: Date
@@ -518,9 +551,13 @@ struct Snapshot {
 
     func barGroups(
         disks: [DiskVolume], hiddenDisks: [DiskVolume] = [], memory: MemoryUsage? = nil,
-        cpu: CpuUsage = CpuUsage(), gpu: GpuUsage = GpuUsage()
+        cpu: CpuUsage = CpuUsage(), gpu: GpuUsage = GpuUsage(),
+        items: Set<MenuBarItem> = MenuBarItem.all, forwarder: [BarToken] = [], egress: [BarToken] = []
     ) -> [[BarToken]] {
-        Self.barGroups(lanes: barLanes, disks: disks, hiddenDisks: hiddenDisks, memory: memory, cpu: cpu, gpu: gpu)
+        Self.barGroups(
+            lanes: barLanes, disks: disks, hiddenDisks: hiddenDisks, memory: memory, cpu: cpu, gpu: gpu,
+            items: items, forwarder: forwarder, egress: egress
+        )
     }
 
     func barTitle(
@@ -535,10 +572,11 @@ struct Snapshot {
     /// GO has independently colored 5h and weekly figures.
     static func barGroups(
         lanes: [Lane], disks: [DiskVolume], hiddenDisks: [DiskVolume] = [],
-        memory: MemoryUsage? = nil, cpu: CpuUsage = CpuUsage(), gpu: GpuUsage = GpuUsage()
+        memory: MemoryUsage? = nil, cpu: CpuUsage = CpuUsage(), gpu: GpuUsage = GpuUsage(),
+        items: Set<MenuBarItem> = MenuBarItem.all, forwarder: [BarToken] = [], egress: [BarToken] = []
     ) -> [[BarToken]] {
         var groups: [[BarToken]] = []
-        for lane in lanes where !lane.key.foldedIntoGrok {
+        for lane in lanes where items.contains(.quotas) && !lane.key.foldedIntoGrok {
             if lane.key == .google {
                 let group = lane.googleMenuGroup
                 groups.append(GoogleQuotaPeriod.allCases.map { period in
@@ -556,12 +594,18 @@ struct Snapshot {
                 groups.append([BarToken(text: "\(lane.key.letter) —", tone: lane.tone)])
             }
         }
-        for bit in barDiskBits(disks, hiddenDisks: hiddenDisks) {
-            groups.append([BarToken(text: "\(bit.letter) \(bit.pct)", tone: bit.tone)])
+        if items.contains(.forwarder), !forwarder.isEmpty { groups.append(forwarder) }
+        if items.contains(.egress), !egress.isEmpty { groups.append(egress) }
+        if items.contains(.disks) {
+            for bit in barDiskBits(disks, hiddenDisks: hiddenDisks) {
+                groups.append([BarToken(text: "\(bit.letter) \(bit.pct)", tone: bit.tone)])
+            }
         }
-        groups.append([BarToken(text: memory?.barLabel ?? "M —", tone: memory?.tone ?? .empty)])
-        groups.append([BarToken(text: cpu.barLabel, tone: cpu.tone)])
-        groups.append([BarToken(text: gpu.barLabel, tone: gpu.tone)])
+        if items.contains(.memory) {
+            groups.append([BarToken(text: memory?.barLabel ?? "M —", tone: memory?.tone ?? .empty)])
+        }
+        if items.contains(.cpu) { groups.append([BarToken(text: cpu.barLabel, tone: cpu.tone)]) }
+        if items.contains(.gpu) { groups.append([BarToken(text: gpu.barLabel, tone: gpu.tone)]) }
         return groups
     }
 
@@ -569,7 +613,7 @@ struct Snapshot {
         let parts = groups.map { group in
             group.map(\.text).joined(separator: "  ")
         }.filter { !$0.isEmpty }
-        return parts.isEmpty ? "QuotaBar" : parts.joined(separator: " · ")
+        return parts.isEmpty ? "QB" : parts.joined(separator: " · ")
     }
 
     /// D is the hottest visible internal / system volume. E0–E3 are the largest mounted externals.

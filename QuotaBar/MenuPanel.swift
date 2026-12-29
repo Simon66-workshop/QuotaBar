@@ -2,6 +2,7 @@ import SwiftUI
 
 struct MenuPanel: View {
     var probeEpoch: Int
+    var grokSessionPresent: Bool? = nil
     @EnvironmentObject private var store: UsageStore
     @EnvironmentObject private var fit: PanelFitModel
 
@@ -39,8 +40,8 @@ struct MenuPanel: View {
         }
     }
 
-    /// Header, usage, and the account / disk / footer chrome keep the 1.8.22 gaps.
-    /// Usage is the only band that scrolls; the others stay intrinsic.
+    /// The usage and monitor band scrolls when space permits. PanelFit scrolls
+    /// the whole body when the other bands would otherwise crowd it out.
     private func stack(usageViewport: Double?) -> some View {
         VStack(alignment: .leading, spacing: PanelSpace.section) {
             header
@@ -56,38 +57,49 @@ struct MenuPanel: View {
 
     @ViewBuilder
     private func usageBand(viewport: Double?) -> some View {
-        if !listedLanes.isEmpty {
-            let block = usageBlock.panelBand(.usage)
-            if let viewport, viewport > 0 {
-                ScrollView(.vertical) {
-                    block.fixedSize(horizontal: false, vertical: true)
-                }
-                .frame(height: CGFloat(viewport))
-            } else {
-                block
+        let block = usageBlock.panelBand(.usage)
+        if let viewport, viewport > 0 {
+            ScrollView(.vertical) {
+                block.fixedSize(horizontal: false, vertical: true)
             }
+            .frame(height: CGFloat(viewport))
+        } else {
+            block
         }
     }
 
     private var usageBlock: some View {
-        VStack(alignment: .leading, spacing: PanelSpace.label) {
-            sectionLabel("Usage")
-            UsageTable(lanes: listedLanes)
+        VStack(alignment: .leading, spacing: PanelSpace.section) {
+            if store.showingSettings {
+                MonitorSettings()
+            } else {
+                if !listedLanes.isEmpty {
+                    VStack(alignment: .leading, spacing: PanelSpace.label) {
+                        sectionLabel("Usage")
+                        UsageTable(lanes: listedLanes)
+                    }
+                }
+                EgressSection()
+                ProcessSection(rankings: store.processes)
+                SystemIOSection(reading: store.systemIO)
+            }
         }
     }
 
     private var bottomChrome: some View {
         VStack(alignment: .leading, spacing: PanelSpace.section) {
-            if TokenReader.hasGrokSession() {
-                AccountRow()
+            if !store.showingSettings {
+                if grokSessionPresent ?? TokenReader.hasGrokSession() {
+                    AccountRow()
+                }
+                if showConnect {
+                    ConnectCell(idle: connectLanes)
+                }
+                MemoryRow(usage: store.memory)
+                CpuRow(usage: store.cpu)
+                GpuRow(usage: store.gpu)
+                DiskSection()
             }
-            if showConnect {
-                ConnectCell(idle: connectLanes)
-            }
-            MemoryRow(usage: store.memory)
-            CpuRow(usage: store.cpu)
-            GpuRow(usage: store.gpu)
-            DiskSection()
             footer
         }
     }
@@ -150,6 +162,8 @@ struct MenuPanel: View {
             ))
             .toggleStyle(.checkbox)
             .font(.system(size: 11.5))
+            Button(store.showingSettings ? "返回" : "设置") { store.showSettings(!store.showingSettings) }
+                .buttonStyle(.borderless)
             Button("Quit") { store.quit() }
                 .buttonStyle(.borderless)
         }
@@ -172,6 +186,153 @@ struct MenuPanel: View {
 
     private var showConnect: Bool {
         store.loginInProgress || !connectLanes.isEmpty
+    }
+}
+
+private struct MonitorSettings: View {
+    @EnvironmentObject private var store: UsageStore
+    @State private var draft = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: PanelSpace.section) {
+            Text("设置")
+                .font(.system(size: 13, weight: .semibold))
+            VStack(alignment: .leading, spacing: 5) {
+                Text("顶栏显示项").font(.system(size: 11, weight: .semibold))
+                ForEach(MenuBarItem.allCases) { item in
+                    Toggle(item.title, isOn: Binding(
+                        get: { store.barItems.contains(item) },
+                        set: { store.setBarItem(item, enabled: $0) }
+                    ))
+                    .toggleStyle(.checkbox)
+                }
+            }
+            VStack(alignment: .leading, spacing: 5) {
+                Text("预期出口 IP").font(.system(size: 11, weight: .semibold))
+                HStack {
+                    TextField("留空时仅检查代理和地区", text: $draft)
+                        .monospacedDigit()
+                        .accessibilityLabel("预期出口 IP")
+                        .onSubmit(save)
+                    Button("保存", action: save)
+                    Button("恢复默认") {
+                        store.setExpectedIP(nil)
+                        draft = store.expectedIP
+                    }
+                }
+            }
+        }
+        .font(.system(size: 11.5))
+        .onAppear { draft = store.expectedIP }
+    }
+
+    private func save() {
+        store.setExpectedIP(draft)
+        draft = store.expectedIP
+    }
+}
+
+private struct EgressSection: View {
+    @EnvironmentObject private var store: UsageStore
+
+    private var color: Color {
+        switch store.egressHealth {
+        case .pending: .secondary
+        case .healthy: .green
+        case .transient: .yellow
+        case .proxyUnavailable, .unexpectedIP, .restrictedCountry: .red
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Circle().fill(color).frame(width: 7, height: 7)
+                    .accessibilityHidden(true)
+                Text("出口 IP").fontWeight(.semibold)
+                Text(store.egressHealth.label).foregroundStyle(.secondary)
+                Spacer()
+                Button(store.egressBusy ? "刷新中…" : "刷新") { store.refreshEgress() }
+                    .controlSize(.small)
+                    .disabled(store.egressBusy)
+            }
+            detail("转发器", EgressMonitor.proxyAddress, trailing: store.forwarderLabel)
+            detail("当前", store.egress.location?.ip ?? "—", trailing: store.egress.location?.label ?? "—")
+            detail("预期", store.expectedIP.isEmpty ? "—" : store.expectedIP,
+                   trailing: store.egress.checkedAt.map { "检查于 \($0.formatted(date: .omitted, time: .standard))" } ?? "检查于 —")
+        }
+        .font(.system(size: 11.5))
+    }
+
+    private func detail(_ title: String, _ value: String, trailing: String) -> some View {
+        HStack(spacing: 6) {
+            Text(title).foregroundStyle(.secondary)
+            Text(value).monospacedDigit().lineLimit(1).help(value)
+            Spacer(minLength: 4)
+            Text(trailing).foregroundStyle(.secondary).lineLimit(1).help(trailing)
+        }
+        .font(.system(size: 11))
+    }
+}
+
+private struct ProcessSection: View {
+    let rankings: ProcessRankings
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("重活进程 Top 3").fontWeight(.semibold)
+            HStack(alignment: .top, spacing: 14) {
+                column("CPU", readings: rankings.cpu, value: \.cpuLabel)
+                column("内存", readings: rankings.memory, value: \.memoryLabel)
+            }
+            if !rankings.activeGPU.isEmpty {
+                let names = rankings.activeGPU.joined(separator: " · ")
+                HStack(spacing: 6) {
+                    Text("活跃 GPU").foregroundStyle(.secondary)
+                    Text(names).lineLimit(1).help(names)
+                }
+            }
+        }
+        .font(.system(size: 11.5))
+    }
+
+    private func column(_ title: String, readings: [ProcessReading], value: KeyPath<ProcessReading, String>) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title).foregroundStyle(.secondary)
+            ForEach(readings) { reading in
+                HStack(spacing: 4) {
+                    Text(reading.name).lineLimit(1).help(reading.name)
+                    Spacer(minLength: 2)
+                    Text(reading[keyPath: value]).monospacedDigit().fixedSize()
+                }
+            }
+            if readings.isEmpty { Text("—").foregroundStyle(.secondary) }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+private struct SystemIOSection: View {
+    let reading: SystemIOReading
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("实时 I/O").fontWeight(.semibold)
+            row("系统盘", (reading.diskRates["/"] ?? IORates()).diskLabel)
+            if let expansion = reading.diskRates[SystemIOMonitor.expansionPath] {
+                row("2T扩展盘", expansion.diskLabel)
+            }
+            row("网络", reading.network.networkLabel)
+        }
+        .font(.system(size: 11.5))
+    }
+
+    private func row(_ title: String, _ value: String) -> some View {
+        HStack(spacing: 8) {
+            Text(title).foregroundStyle(.secondary)
+            Spacer()
+            Text(value).monospacedDigit()
+        }
     }
 }
 
@@ -829,7 +990,8 @@ private struct DiskSection: View {
                     .overlay(alignment: .bottom) {
                         Rectangle().fill(Color.white.opacity(0.12)).frame(height: 0.5)
                     }
-                    ForEach(Array(store.disks.prefix(8).enumerated()), id: \.element.id) { index, disk in
+                    ForEach(Array(store.disks.prefix(8).enumerated()), id: \.element.id) { index, volume in
+                        let disk = store.diskWithRates(volume)
                         GridRow {
                             Button {
                                 store.toggleInspect(disk)

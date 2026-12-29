@@ -55,7 +55,6 @@ final class QuotaBarApp: NSObject, NSApplicationDelegate {
         self.store = store
 
         rebuildStatusItem()
-        applyTitle(store.snap, disks: store.diskLists, memory: store.memory, cpu: store.cpu, gpu: store.gpu)
 
         let cpuTitle = store.$cpu.removeDuplicates { previous, current in
             previous.summary == current.summary && previous.tone == current.tone
@@ -63,13 +62,14 @@ final class QuotaBarApp: NSObject, NSApplicationDelegate {
         let gpuTitle = store.$gpu.removeDuplicates { previous, current in
             previous.barLabel == current.barLabel && previous.tone == current.tone
         }
-        titleWatch = Publishers.CombineLatest4(store.$snap, store.$diskLists, store.$memory, cpuTitle)
+        let metricsTitle = Publishers.CombineLatest4(store.$snap, store.$diskLists, store.$memory, cpuTitle)
             .combineLatest(gpuTitle)
+            .map { _ in () }
+        let settingsTitle = Publishers.CombineLatest3(store.$barItems, store.$egress, store.$expectedIP)
+            .map { _ in () }
+        titleWatch = metricsTitle.merge(with: settingsTitle)
             .receive(on: RunLoop.main)
-            .sink { [weak self] title, gpu in
-                let (snap, disks, memory, cpu) = title
-                self?.applyTitle(snap, disks: disks, memory: memory, cpu: cpu, gpu: gpu)
-            }
+            .sink { [weak self] in self?.applyTitle() }
 
         // Local: clicks that still land on our status-item window after action dies.
         // Global: clicks the system treats as someone else's after Safari OAuth.
@@ -122,9 +122,7 @@ final class QuotaBarApp: NSObject, NSApplicationDelegate {
         }
         statusItem = item
         rebindBar()
-        if let store {
-            applyTitle(store.snap, disks: store.diskLists, memory: store.memory, cpu: store.cpu, gpu: store.gpu)
-        }
+        applyTitle()
     }
 
     private func rebindBar() {
@@ -501,19 +499,35 @@ final class QuotaBarApp: NSObject, NSApplicationDelegate {
     @objc func menuToggleLogin() { store?.toggleLaunchAtLogin() }
     @objc func menuQuit() { store?.quit() }
 
-    private func applyTitle(
-        _ snap: Snapshot, disks: UsageStore.DiskLists, memory: MemoryUsage?, cpu: CpuUsage, gpu: GpuUsage
-    ) {
-        guard let button = statusItem?.button else { return }
-        let groups = snap.barGroups(disks: disks.visible, hiddenDisks: disks.hidden, memory: memory, cpu: cpu, gpu: gpu)
-        let raw = Snapshot.title(from: Array(groups.dropLast(2))) // CPU/GPU updates need no action rebind.
+    private func applyTitle() {
+        guard let store, let button = statusItem?.button else { return }
+        let snap = store.snap
+        let disks = store.diskLists
+        let memory = store.memory
+        let cpu = store.cpu
+        let gpu = store.gpu
+        let items = store.barItems
+        let groups = snap.barGroups(
+            disks: disks.visible, hiddenDisks: disks.hidden, memory: memory, cpu: cpu, gpu: gpu,
+            items: items, forwarder: store.forwarderTokens, egress: store.egressTokens
+        )
+        let liveGroups = [.cpu, .gpu].filter { items.contains($0) }.count
+        let raw = Snapshot.title(from: Array(groups.dropLast(liveGroups)))
         if raw != lastTitle {
             lastTitle = raw
             rebindBar()
         }
         let font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
         let attr = NSMutableAttributedString()
-        func color(for tone: Tone) -> NSColor {
+        func color(for text: String, tone: Tone) -> NSColor {
+            if text == "●" {
+                switch tone {
+                case .ok: return .systemGreen
+                case .warn: return .systemYellow
+                case .crit, .error: return .systemRed
+                case .empty: return .secondaryLabelColor
+                }
+            }
             switch tone {
             case .warn: return .systemOrange
             case .crit, .error: return .systemRed
@@ -523,11 +537,11 @@ final class QuotaBarApp: NSObject, NSApplicationDelegate {
         func append(_ text: String, _ tone: Tone) {
             attr.append(NSAttributedString(string: text, attributes: [
                 .font: font,
-                .foregroundColor: color(for: tone),
+                .foregroundColor: color(for: text, tone: tone),
             ]))
         }
         if groups.isEmpty {
-            append("QuotaBar", .ok)
+            append(Snapshot.title(from: groups), .ok)
         } else {
             for (groupIndex, group) in groups.enumerated() {
                 if groupIndex > 0 { append(" · ", .ok) }
@@ -539,7 +553,12 @@ final class QuotaBarApp: NSObject, NSApplicationDelegate {
         }
         button.attributedTitle = attr
         var tip: [String] = []
-        for lane in snap.barLanes {
+        if items.contains(.forwarder) { tip.append("转发器 · \(EgressMonitor.proxyAddress) · \(store.forwarderLabel)") }
+        if items.contains(.egress) {
+            let status = [store.egressHealth.label, store.egress.location?.ip, store.egress.location?.label]
+            tip.append("出口 IP · " + status.compactMap { $0 }.joined(separator: " · "))
+        }
+        for lane in snap.barLanes where items.contains(.quotas) {
             if lane.key == .google {
                 tip.append(contentsOf: lane.googleSummaryLines)
             } else if lane.key == .grok {
@@ -548,13 +567,15 @@ final class QuotaBarApp: NSObject, NSApplicationDelegate {
                 tip.append("\(lane.key.title) \(lane.label) · \(lane.sub)")
             }
         }
-        tip.append("Memory \(memory?.barLabel ?? "M —") · \(memory?.sizeLabel ?? "Unavailable")")
-        tip.append(cpu.summary)
-        tip.append(gpu.summary)
-        let letters = disks.letters
-        tip.append(contentsOf: disks.visible.map {
-            "\(letters[$0.id, default: "D"]) \($0.name) \(Int($0.usedPct.rounded()))% · \($0.sizeLabel) · \($0.rateLabel)"
-        })
+        if items.contains(.memory) { tip.append("Memory \(memory?.barLabel ?? "M —") · \(memory?.sizeLabel ?? "Unavailable")") }
+        if items.contains(.cpu) { tip.append(cpu.summary) }
+        if items.contains(.gpu) { tip.append(gpu.summary) }
+        if items.contains(.disks) {
+            let letters = disks.letters
+            tip.append(contentsOf: disks.visible.map(store.diskWithRates).map {
+                "\(letters[$0.id, default: "D"]) \($0.name) \(Int($0.usedPct.rounded()))% · \($0.sizeLabel) · \($0.rateLabel)"
+            })
+        }
         button.toolTip = tip.isEmpty ? "QuotaBar" : tip.joined(separator: "\n")
     }
 
