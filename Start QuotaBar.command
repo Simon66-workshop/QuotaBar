@@ -40,9 +40,9 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleVersion</key>
-  <string>46</string>
+  <string>47</string>
   <key>CFBundleShortVersionString</key>
-  <string>1.8.34</string>
+  <string>1.8.35</string>
   <key>LSUIElement</key>
   <true/>
   <key>LSMinimumSystemVersion</key>
@@ -58,27 +58,14 @@ echo -n 'APPL????' > "$APP/Contents/PkgInfo"
 
 SHA="$(cat "$SRC"/*.swift | shasum -a 256 | awk '{print $1}')"
 OLD="$(cat "$STAMP" 2>/dev/null || true)"
-if [[ ! -x "$BIN" || "$SHA" != "$OLD" ]]; then
-  osascript -e 'display notification "正在编译 QuotaBar 1.8.34…" with title "QuotaBar"'
-  pkill -x QuotaBar 2>/dev/null || true
-  sleep 0.3
+if [[ ! -f "$BIN" || ! -x "$BIN" || "$SHA" != "$OLD" ]]; then
+  osascript -e 'display notification "正在编译 QuotaBar 1.8.35…" with title "QuotaBar"'
   SDK="${QUOTABAR_SDK:-$(xcrun --sdk macosx --show-sdk-path)}"
-  swiftc -parse-as-library -O -target arm64-apple-macos14.0 -sdk "$SDK" \
-    "$SRC/QuotaBarApp.swift" \
-    "$SRC/Models.swift" \
-    "$SRC/GoogleUsage.swift" \
-    "$SRC/TokenReader.swift" \
-    "$SRC/UsageClient.swift" \
-    "$SRC/UsageStore.swift" \
-    "$SRC/UsageSource.swift" \
-    "$SRC/PanelFit.swift" \
-    "$SRC/MenuPanel.swift" \
-    "$SRC/GrokDeviceAuth.swift" \
-    "$SRC/DiskMonitor.swift" \
-    "$SRC/MemoryMonitor.swift" \
-    "$SRC/CpuMonitor.swift" \
-    "$SRC/GpuMonitor.swift" \
-    -o "$BIN" \
+  STAGING="$(mktemp -d "$(dirname "$BIN")/.quotabar-build.XXXXXXXX")"
+  trap 'rm -rf -- "$STAGING"' EXIT
+  TMPDIR=/tmp swiftc -parse-as-library -O -target arm64-apple-macos14.0 -sdk "$SDK" \
+    "$SRC"/*.swift \
+    -o "$STAGING/QuotaBar" \
     -framework AppKit \
     -framework SwiftUI \
     -framework Combine \
@@ -88,20 +75,40 @@ if [[ ! -x "$BIN" || "$SHA" != "$OLD" ]]; then
     -framework IOKit \
     -framework DiskArbitration \
     -lsqlite3
-  chmod +x "$BIN"
+  chmod +x "$STAGING/QuotaBar"
+  if [[ -d "$BIN" && ! -L "$BIN" ]]; then
+    printf 'Executable path is a directory: %s\n' "$BIN" >&2
+    exit 1
+  fi
+  mv -fh -- "$STAGING/QuotaBar" "$BIN"
   echo "$SHA" > "$STAMP"
 fi
 
 xattr -dr com.apple.quarantine "$APP" "$HERE" 2>/dev/null || true
-pkill -x QuotaBar 2>/dev/null || true
+/usr/bin/python3 - "$BIN" <<'PY'
+import ctypes
+import os
+import signal
+import subprocess
+import sys
+
+libproc = ctypes.CDLL("/usr/lib/libproc.dylib")
+proc_pidpath = libproc.proc_pidpath
+proc_pidpath.argtypes = (ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32)
+proc_pidpath.restype = ctypes.c_int
+
+expected_path = os.fsencode(os.path.realpath(sys.argv[1]))
+path = ctypes.create_string_buffer(4096)  # PROC_PIDPATHINFO_MAXSIZE
+for pid_text in subprocess.check_output(["/bin/ps", "-ax", "-o", "pid="]).split():
+    pid = int(pid_text)
+    if proc_pidpath(pid, path, len(path)) > 0 and path.value == expected_path:
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except OSError:
+            pass
+PY
 sleep 0.2
 open "$APP"
 
-osascript -e 'display notification "已出现在屏幕右上角 · G 为共享池 · Codex / GO / 磁盘" with title "QuotaBar 1.8.34"' || true
-
-tty -s && osascript <<'EOF' || true
-tell application "Terminal"
-  if (count of windows) > 0 then close front window
-end tell
-EOF
+osascript -e 'display notification "已出现在屏幕右上角 · G 为共享池 · Codex / GO / 磁盘" with title "QuotaBar 1.8.35"' || true
 exit 0

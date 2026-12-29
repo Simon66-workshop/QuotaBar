@@ -1,4 +1,4 @@
-# QuotaBar 1.8.34
+# QuotaBar 1.8.35
 
 Mac menu bar extra for live usage. **G** is the shared weekly pool (X Subscription Super: Grok, Cursor, and Grok Bot). **GO** is Google Gemini model quota from the official Antigravity CLI. The bar also shows ChatGPT / Codex, local and external disks, RAM, CPU, and GPU.
 
@@ -29,7 +29,7 @@ Cursor and Grok Bot are not separate bar, tooltip, or panel items.
 - **Left-click** the bar → glass panel (details, connect, hide disks)
 - **Right-click** the bar → short native menu (refresh / copy / alerts / quit)
 
-The panel header shows **v1.8.34**. This release is build **46**.
+The panel header shows **v1.8.35**. This release is build **47**.
 
 Later launches: just double-click `Start QuotaBar.command` again.
 
@@ -48,6 +48,12 @@ If ChatGPT shows `—`, run `codex login` once in Terminal, then click Refresh.
 Plug in a USB / Thunderbolt disk and it appears in the panel; eject it and it disappears. Hide Time Machine or VM disks from the panel — they stay off the bar until you Show them again.
 
 The bar marks high utilization in orange or red (85%+ services, 90%+ disks / RAM, and sustained 90%+ CPU or GPU).
+
+## 1.8.35 (build 47) — Egress, heavy processes, and live I/O
+
+The egress panel checks the local HTTP proxy at `127.0.0.1:1082` every five minutes. Use **刷新** for an immediate check. **设置** lets you change the expected IP, clear it to check only proxy reachability and region, or restore the hostname-based default. Red egress alerts use the Alerts setting and a 15-minute cooldown.
+
+The panel ranks processes by CPU and resident memory. It lists GPU clients when their driver counters show recent activity. Disk rates measure the underlying physical devices for the system and 2T expansion volumes. Network rates use physical Ethernet and Wi-Fi interfaces. The seven switches in **顶栏显示项** control the menu bar, and **QB** remains when every switch is off.
 
 ## 1.8.34 (build 46) — GPU utilization
 

@@ -24,6 +24,13 @@ final class UsageStore: ObservableObject {
     @Published var memory: MemoryUsage?
     @Published private(set) var cpu = CpuUsage()
     @Published private(set) var gpu = GpuUsage()
+    @Published private(set) var systemIO = SystemIOReading()
+    @Published private(set) var processes = ProcessRankings()
+    @Published private(set) var egress = EgressSample()
+    @Published private(set) var egressBusy = false
+    @Published private(set) var expectedIP = ""
+    @Published private(set) var barItems = MenuBarItem.all
+    @Published private(set) var showingSettings = false
     @Published var ignoredIDs: Set<String>
     @Published var expandedDiskID: String?
     @Published var diskHealth: [String: DiskHealth] = [:]
@@ -39,10 +46,21 @@ final class UsageStore: ObservableObject {
 
     private var timer: AnyCancellable?
     private var diskTimer: AnyCancellable?
-    private var cpuTimer: AnyCancellable?
+    private var sampleTimer: AnyCancellable?
+    private var egressTimer: AnyCancellable?
+    private var egressTask: Task<Void, Never>?
+    private var lastEgressAlert: Date?
     private var cpuMonitor = CpuMonitor()
-    private let gpuQueue = DispatchQueue(label: "app.quotabar.gpu", qos: .utility)
-    private var gpuSampleInFlight = false
+    private var ioMonitor = SystemIOMonitor()
+    private var processMonitor = ProcessMonitor()
+    private let sampleQueue = DispatchQueue(label: "app.quotabar.system", qos: .utility)
+    private let diskQueue = DispatchQueue(label: "app.quotabar.volumes", qos: .utility)
+    private let processQueue = DispatchQueue(label: "app.quotabar.processes", qos: .utility)
+    private var sampleInFlight = false
+    private var disksInFlight = false
+    private var processesInFlight = false
+    private var lastProcessTick: TimeInterval?
+    private let defaultExpectedIP = EgressPreferences.defaultIP(hostnames: [ProcessInfo.processInfo.hostName])
     private var lastAlert: [LaneKey: Int] = [:]
     private var lastDiskAlert: [String: Int] = [:]
     private var authWatchers: [DispatchSourceFileSystemObject] = []
@@ -65,6 +83,9 @@ final class UsageStore: ObservableObject {
         launchAtLogin = UserDefaults.standard.bool(forKey: "launchAtLogin")
         notifyEnabled = UserDefaults.standard.object(forKey: "notifyEnabled") as? Bool ?? true
         ignoredIDs = Set(UserDefaults.standard.stringArray(forKey: "qb.ignoredDisks") ?? [])
+        expectedIP = EgressPreferences.expectedIP(in: .standard, defaultIP: defaultExpectedIP)
+        lastEgressAlert = UserDefaults.standard.object(forKey: EgressPreferences.lastAlertKey) as? Date
+        barItems = MenuBarItem.enabled(in: .standard)
         if notifyEnabled {
             UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
         }
@@ -74,8 +95,9 @@ final class UsageStore: ObservableObject {
             self?.tickDisks()
         }
         tickDisks()
-        tickCpu()
-        tickGpu()
+        tickSystem()
+        tickProcesses()
+        refreshEgress()
         Task {
             await refresh()
             if TokenReader.loadGrokAuth() == nil, TokenReader.grokAuthIsGhost(), !loginInProgress {
@@ -87,24 +109,30 @@ final class UsageStore: ObservableObject {
             .sink { [weak self] _ in
                 Task { await self?.refresh() }
             }
-        diskTimer = Timer.publish(every: 12, on: .main, in: .common)
+        rescheduleDiskTimer()
+        sampleTimer = Timer.publish(every: 3, tolerance: 0.3, on: .main, in: .common)
             .autoconnect()
             .sink { [weak self] _ in
-                self?.tickDisks()
+                self?.tickSystem()
+                self?.tickProcesses()
             }
-        cpuTimer = Timer.publish(every: 3, tolerance: 0.3, on: .main, in: .common)
+        egressTimer = Timer.publish(every: EgressMonitor.interval, on: .main, in: .common)
             .autoconnect()
-            .sink { [weak self] _ in
-                self?.tickCpu()
-                self?.tickGpu()
-            }
+            .sink { [weak self] _ in self?.refreshEgress() }
     }
 
     #if QUOTABAR_COMPONENT_CHECK
-    init(offline: Void) {
+    init(
+        offline: Void, egress: EgressSample = EgressSample(), expectedIP: String = "",
+        systemIO: SystemIOReading = SystemIOReading(), processes: ProcessRankings = ProcessRankings()
+    ) {
         launchAtLogin = false
         notifyEnabled = false
         ignoredIDs = []
+        self.egress = egress
+        self.expectedIP = expectedIP
+        self.systemIO = systemIO
+        self.processes = processes
     }
     #endif
 
@@ -195,16 +223,14 @@ final class UsageStore: ObservableObject {
     func ignoreDisk(_ id: String) {
         ignoredIDs.insert(id)
         persistIgnored()
-        forceDiskTick = true
-        tickDisks()
+        applyDisks(disks + hiddenDisks)
         requestPanelRelayout()
     }
 
     func unignoreDisk(_ id: String) {
         ignoredIDs.remove(id)
         persistIgnored()
-        forceDiskTick = true
-        tickDisks()
+        applyDisks(disks + hiddenDisks)
         requestPanelRelayout()
     }
 
@@ -230,7 +256,7 @@ final class UsageStore: ObservableObject {
         if let averages = cpu.averageLine { lines.append(averages) }
         lines.append("\(gpu.summary) · \(gpu.engineLabel) · GPU memory (used / allocated) \(gpu.memoryLabel)")
         let letters = diskLists.letters
-        for disk in disks {
+        for disk in disks.map(diskWithRates) {
             lines.append("\(letters[disk.id, default: "D"]) \(disk.name): \(Int(disk.usedPct.rounded()))% — \(disk.sizeLabel) · \(disk.statusLabel) · \(disk.rateLabel)")
         }
         let text = lines.joined(separator: "\n")
@@ -286,6 +312,9 @@ final class UsageStore: ObservableObject {
         parts.append("code:\(deviceUserCode)")
         parts.append("note:\(deviceNote)")
         parts.append("cpu:\(cpu.topology.groups.map { $0.indices.count })")
+        parts.append("settings:\(showingSettings)")
+        parts.append("processes:\(processes.cpu.count):\(processes.memory.count):\(!processes.activeGPU.isEmpty)")
+        parts.append("expansionIO:\(systemIO.diskRates[SystemIOMonitor.expansionPath] != nil)")
         parts.append("disks:\(diskLayoutToken(disks))")
         parts.append("hidden:\(diskLayoutToken(hiddenDisks))")
         parts.append("expanded:\(expandedDiskID ?? "")")
@@ -341,11 +370,101 @@ final class UsageStore: ObservableObject {
         }
     }
 
+    var egressHealth: EgressHealth { egress.health(expectedIP: expectedIP) }
+
+    var egressTokens: [Snapshot.BarToken] {
+        let tone: Tone
+        switch egressHealth {
+        case .pending: tone = .empty
+        case .healthy: tone = .ok
+        case .transient: tone = .warn
+        case .proxyUnavailable, .unexpectedIP, .restrictedCountry: tone = .crit
+        }
+        return [Snapshot.BarToken(text: "●", tone: tone), Snapshot.BarToken(text: egress.location?.country ?? "IP", tone: .ok)]
+    }
+
+    var forwarderTokens: [Snapshot.BarToken] {
+        let tone: Tone
+        switch egress.proxy {
+        case .reachable: tone = .ok
+        case .unreachable: tone = .crit
+        case .unknown: tone = egress.checkedAt == nil ? .empty : .warn
+        }
+        return [Snapshot.BarToken(text: "●", tone: tone), Snapshot.BarToken(text: "FW", tone: .ok)]
+    }
+
+    var forwarderLabel: String {
+        switch egress.proxy {
+        case .reachable: "可连接"
+        case .unreachable: "无法连接"
+        case .unknown: "—"
+        }
+    }
+
+    func setBarItem(_ item: MenuBarItem, enabled: Bool) {
+        item.setEnabled(enabled, in: .standard)
+        if enabled { barItems.insert(item) } else { barItems.remove(item) }
+    }
+
+    func setExpectedIP(_ ip: String?) {
+        if let ip {
+            UserDefaults.standard.set(ip.trimmingCharacters(in: .whitespacesAndNewlines), forKey: EgressPreferences.expectedIPKey)
+        } else {
+            UserDefaults.standard.removeObject(forKey: EgressPreferences.expectedIPKey)
+        }
+        expectedIP = EgressPreferences.expectedIP(in: .standard, defaultIP: defaultExpectedIP)
+        notifyEgressIfNeeded()
+    }
+
+    func refreshEgress() {
+        guard egressTask == nil else { return }
+        egressBusy = true
+        egressTask = Task { [weak self] in
+            let sample = await EgressMonitor.sample()
+            guard let self, !Task.isCancelled else { return }
+            self.egress = sample
+            self.egressBusy = false
+            self.egressTask = nil
+            self.notifyEgressIfNeeded()
+        }
+    }
+
+    private func notifyEgressIfNeeded() {
+        let now = Date()
+        let health = egressHealth
+        guard notifyEnabled, health.shouldNotify(at: now, lastAlert: lastEgressAlert) else { return }
+        lastEgressAlert = now
+        UserDefaults.standard.set(now, forKey: EgressPreferences.lastAlertKey)
+        let message = UNMutableNotificationContent()
+        message.title = "QuotaBar · 出口 IP 异常"
+        message.body = [health.label, egress.location?.ip, egress.location?.label]
+            .compactMap { $0 }.joined(separator: " · ")
+        message.sound = .default
+        UNUserNotificationCenter.current().add(
+            UNNotificationRequest(identifier: "quotabar.egress", content: message, trigger: nil)
+        )
+    }
+
+    func diskWithRates(_ disk: DiskVolume) -> DiskVolume {
+        var disk = disk
+        let rate = systemIO.diskRates[disk.path]
+        disk.readBps = rate?.receive
+        disk.writeBps = rate?.send
+        return disk
+    }
+
+    func showSettings(_ show: Bool) {
+        guard showingSettings != show else { return }
+        showingSettings = show
+        requestPanelRelayout()
+    }
+
     func setLiveIO(_ on: Bool) {
         liveIO = on
-        DiskMonitor.setLiveIO(on)
+        if !on { showSettings(false) }
         rescheduleDiskTimer()
         if on {
+            tickProcesses(force: true)
             forceDiskTick = true
             tickDisks()
         }
@@ -435,7 +554,9 @@ final class UsageStore: ObservableObject {
         stopWatch()
         timer?.cancel()
         diskTimer?.cancel()
-        cpuTimer?.cancel()
+        sampleTimer?.cancel()
+        egressTimer?.cancel()
+        egressTask?.cancel()
         DiskMonitor.stop()
         deviceTask?.cancel()
         NSApplication.shared.terminate(nil)
@@ -538,54 +659,86 @@ final class UsageStore: ObservableObject {
         }
     }
 
-    private func tickCpu() {
-        let next = cpuMonitor.sample()
-        guard next != cpu else { return }
-        let topologyChanged = next.topology != cpu.topology
-        cpu = next
-        if topologyChanged { requestPanelRelayout() }
-    }
-
-    private func tickGpu() {
-        guard !gpuSampleInFlight else { return }
-        gpuSampleInFlight = true
-        let previous = gpu
-        gpuQueue.async { [weak self] in
-            let next = GpuMonitor.snapshot(previous: previous)
+    private func tickSystem() {
+        guard !sampleInFlight else { return }
+        sampleInFlight = true
+        let previousCPU = cpuMonitor
+        let previousGPU = gpu
+        let previousIO = ioMonitor
+        let paths = (disks + hiddenDisks).map(\.path)
+        sampleQueue.async { [weak self] in
+            var monitor = previousCPU
+            let nextCPU = monitor.sample()
+            let nextGPU = GpuMonitor.snapshot(previous: previousGPU)
+            let nextMemory = MemoryMonitor.snapshot()
+            var ioMonitor = previousIO
+            let nextIO = ioMonitor.sample(paths: paths)
+            let updatedIO = ioMonitor
+            let updatedMonitor = monitor
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
-                self.gpuSampleInFlight = false
-                if next != self.gpu { self.gpu = next }
+                self.sampleInFlight = false
+                self.cpuMonitor = updatedMonitor
+                self.ioMonitor = updatedIO
+                let topologyChanged = self.cpu.topology != nextCPU.topology
+                if self.cpu != nextCPU { self.cpu = nextCPU }
+                if self.gpu != nextGPU { self.gpu = nextGPU }
+                if self.memory != nextMemory { self.memory = nextMemory }
+                let path = SystemIOMonitor.expansionPath
+                let expansionChanged = (self.systemIO.diskRates[path] == nil) != (nextIO.diskRates[path] == nil)
+                if self.systemIO != nextIO { self.systemIO = nextIO }
+                if topologyChanged || expansionChanged { self.requestPanelRelayout() }
+            }
+        }
+    }
+
+    private func tickProcesses(force: Bool = false) {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard !processesInFlight else { return }
+        if !force, !liveIO, let lastProcessTick, now - lastProcessTick < 11.5 { return }
+        lastProcessTick = now
+        processesInFlight = true
+        let previousMonitor = processMonitor
+        processQueue.async { [weak self] in
+            var monitor = previousMonitor
+            let sample = monitor.sample()
+            let updated = monitor
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.processMonitor = updated
+                self.processesInFlight = false
+                if self.processes != sample {
+                    let old = self.processes
+                    let rowsChanged = old.cpu.count != sample.cpu.count || old.memory.count != sample.memory.count
+                        || old.activeGPU.isEmpty != sample.activeGPU.isEmpty
+                    self.processes = sample
+                    if rowsChanged { self.requestPanelRelayout() }
+                }
             }
         }
     }
 
     private func tickDisks() {
-        let wantIO = liveIO
-        if !forceDiskTick, !wantIO, Date().timeIntervalSince(lastCapacityTick) < 12 {
-            return
-        }
+        guard !disksInFlight else { return }
+        if !forceDiskTick, !liveIO, Date().timeIntervalSince(lastCapacityTick) < 12 { return }
         forceDiskTick = false
         lastCapacityTick = Date()
-
-        // Share the 12s closed / 3s open disk poll, before its no-op early return.
-        let nextMemory = MemoryMonitor.snapshot()
-        if memory != nextMemory { memory = nextMemory }
-
-        let previous = disks
-        let previousAll = disks + hiddenDisks
-        var next = DiskMonitor.snapshot(includeIO: wantIO)
-        if !wantIO {
-            let rates = Dictionary(uniqueKeysWithValues: previousAll.map { ($0.id, ($0.readBps, $0.writeBps)) })
-            next = next.map { disk in
-                var copy = disk
-                if let rate = rates[disk.id] {
-                    copy.readBps = rate.0
-                    copy.writeBps = rate.1
-                }
-                return copy
+        disksInFlight = true
+        diskQueue.async { [weak self] in
+            let snapshot = DiskMonitor.snapshot()
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.disksInFlight = false
+                self.applyDisks(snapshot)
+                if self.forceDiskTick { self.tickDisks() }
             }
         }
+    }
+
+    private func applyDisks(_ snapshot: [DiskVolume]) {
+        let previous = disks
+        let previousAll = disks + hiddenDisks
+        var next = snapshot
 
         let now = Date()
         if disksPrimed {
@@ -658,8 +811,6 @@ final class UsageStore: ObservableObject {
             if Int(x.usedPct.rounded()) != Int(y.usedPct.rounded()) { return false }
             if x.statusLabel != y.statusLabel { return false }
             if x.justChanged != y.justChanged { return false }
-            if Int(x.readBps / 200_000) != Int(y.readBps / 200_000) { return false }
-            if Int(x.writeBps / 200_000) != Int(y.writeBps / 200_000) { return false }
         }
         return true
     }
