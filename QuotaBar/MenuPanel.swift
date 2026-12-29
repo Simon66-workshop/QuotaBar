@@ -86,6 +86,7 @@ struct MenuPanel: View {
             }
             MemoryRow(usage: store.memory)
             CpuRow(usage: store.cpu)
+            GpuRow(usage: store.gpu)
             DiskSection()
             footer
         }
@@ -104,9 +105,11 @@ struct MenuPanel: View {
                 Text("QuotaBar")
                     .font(.system(size: 15, weight: .semibold))
                 Spacer()
-                Text("v1.8.32")
-                    .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(.tertiary)
+                if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String {
+                    Text("v\(version)")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(.tertiary)
+                }
             }
             Text(statusLine)
                 .font(.system(size: 11.5))
@@ -749,6 +752,39 @@ struct CpuRow: View {
                     }
                 }
             }
+        }
+        .padding(.horizontal, 2)
+        .padding(.vertical, PanelSpace.row)
+    }
+}
+
+struct GpuRow: View {
+    let usage: GpuUsage
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack {
+                Text("GPU")
+                    .font(.system(size: 12, weight: .medium))
+                Spacer()
+                Text(usage.percentLabel ?? "Unavailable")
+                    .font(.system(size: 11).monospacedDigit())
+                    .foregroundStyle(usage.tone == .ok || usage.tone == .empty ? Color.secondary : toneColor(usage.tone))
+                    .lineLimit(1)
+            }
+            Text(usage.engineLabel)
+                .font(.system(size: 10).monospacedDigit())
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            HStack {
+                Text("GPU memory (used / allocated)")
+                Spacer()
+                Text(usage.memoryLabel)
+                    .monospacedDigit()
+            }
+            .font(.system(size: 10))
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
         }
         .padding(.horizontal, 2)
         .padding(.vertical, PanelSpace.row)

@@ -55,15 +55,20 @@ final class QuotaBarApp: NSObject, NSApplicationDelegate {
         self.store = store
 
         rebuildStatusItem()
-        applyTitle(store.snap, disks: store.diskLists, memory: store.memory, cpu: store.cpu)
+        applyTitle(store.snap, disks: store.diskLists, memory: store.memory, cpu: store.cpu, gpu: store.gpu)
 
         let cpuTitle = store.$cpu.removeDuplicates { previous, current in
             previous.summary == current.summary && previous.tone == current.tone
         }
+        let gpuTitle = store.$gpu.removeDuplicates { previous, current in
+            previous.barLabel == current.barLabel && previous.tone == current.tone
+        }
         titleWatch = Publishers.CombineLatest4(store.$snap, store.$diskLists, store.$memory, cpuTitle)
+            .combineLatest(gpuTitle)
             .receive(on: RunLoop.main)
-            .sink { [weak self] snap, disks, memory, cpu in
-                self?.applyTitle(snap, disks: disks, memory: memory, cpu: cpu)
+            .sink { [weak self] title, gpu in
+                let (snap, disks, memory, cpu) = title
+                self?.applyTitle(snap, disks: disks, memory: memory, cpu: cpu, gpu: gpu)
             }
 
         // Local: clicks that still land on our status-item window after action dies.
@@ -118,7 +123,7 @@ final class QuotaBarApp: NSObject, NSApplicationDelegate {
         statusItem = item
         rebindBar()
         if let store {
-            applyTitle(store.snap, disks: store.diskLists, memory: store.memory, cpu: store.cpu)
+            applyTitle(store.snap, disks: store.diskLists, memory: store.memory, cpu: store.cpu, gpu: store.gpu)
         }
     }
 
@@ -453,7 +458,7 @@ final class QuotaBarApp: NSObject, NSApplicationDelegate {
         menu.autoenablesItems = false
 
         let title = store.snap.barTitle(
-            disks: store.disks, hiddenDisks: store.hiddenDisks, memory: store.memory, cpu: store.cpu
+            disks: store.disks, hiddenDisks: store.hiddenDisks, memory: store.memory, cpu: store.cpu, gpu: store.gpu
         )
         let header = NSMenuItem(title: title, action: nil, keyEquivalent: "")
         header.isEnabled = false
@@ -464,6 +469,9 @@ final class QuotaBarApp: NSObject, NSApplicationDelegate {
         let cpu = NSMenuItem(title: store.cpu.summary, action: nil, keyEquivalent: "")
         cpu.isEnabled = false
         menu.addItem(cpu)
+        let gpu = NSMenuItem(title: store.gpu.summary, action: nil, keyEquivalent: "")
+        gpu.isEnabled = false
+        menu.addItem(gpu)
         menu.addItem(.separator())
         menu.addItem(makeItem("Refresh now", #selector(menuRefresh)))
         menu.addItem(makeItem("Copy summary", #selector(menuCopy)))
@@ -493,10 +501,12 @@ final class QuotaBarApp: NSObject, NSApplicationDelegate {
     @objc func menuToggleLogin() { store?.toggleLaunchAtLogin() }
     @objc func menuQuit() { store?.quit() }
 
-    private func applyTitle(_ snap: Snapshot, disks: UsageStore.DiskLists, memory: MemoryUsage?, cpu: CpuUsage) {
+    private func applyTitle(
+        _ snap: Snapshot, disks: UsageStore.DiskLists, memory: MemoryUsage?, cpu: CpuUsage, gpu: GpuUsage
+    ) {
         guard let button = statusItem?.button else { return }
-        let groups = snap.barGroups(disks: disks.visible, hiddenDisks: disks.hidden, memory: memory, cpu: cpu)
-        let raw = Snapshot.title(from: Array(groups.dropLast())) // CPU updates need no action rebind.
+        let groups = snap.barGroups(disks: disks.visible, hiddenDisks: disks.hidden, memory: memory, cpu: cpu, gpu: gpu)
+        let raw = Snapshot.title(from: Array(groups.dropLast(2))) // CPU/GPU updates need no action rebind.
         if raw != lastTitle {
             lastTitle = raw
             rebindBar()
@@ -540,6 +550,7 @@ final class QuotaBarApp: NSObject, NSApplicationDelegate {
         }
         tip.append("Memory \(memory?.barLabel ?? "M —") · \(memory?.sizeLabel ?? "Unavailable")")
         tip.append(cpu.summary)
+        tip.append(gpu.summary)
         let letters = disks.letters
         tip.append(contentsOf: disks.visible.map {
             "\(letters[$0.id, default: "D"]) \($0.name) \(Int($0.usedPct.rounded()))% · \($0.sizeLabel) · \($0.rateLabel)"
