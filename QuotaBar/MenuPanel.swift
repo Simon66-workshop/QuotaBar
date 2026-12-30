@@ -255,6 +255,8 @@ private struct EgressSection: View {
                 Button(store.egressBusy ? "刷新中…" : "刷新") { store.refreshEgress() }
                     .controlSize(.small)
                     .disabled(store.egressBusy)
+                Button("日志") { Task { await store.showEgressLog() } }
+                    .controlSize(.small)
             }
             detail("转发器", EgressMonitor.proxyAddress, trailing: store.forwarderLabel)
             detail("当前", store.egress.location?.ip ?? "—", trailing: store.egress.location?.label ?? "—")

@@ -15,7 +15,7 @@ if [[ -n "${QUOTABAR_MODULE_CACHE:-}" ]]; then
   CACHE_RUN="$(mktemp -d "$CACHE_PARENT/quotabar-monitor-check.XXXXXXXX")"
   CACHE="$CACHE_RUN"
 fi
-TMPDIR="$WORK" swiftc -parse-as-library -target arm64-apple-macos14.0 -module-cache-path "$CACHE" \
+TMPDIR=/tmp swiftc -parse-as-library -target arm64-apple-macos14.0 -module-cache-path "$CACHE" \
   "$HERE/MonitorChecks.swift" "$HERE/UsageSourcesStub.swift" "$ROOT/QuotaBar/Models.swift" \
   "$ROOT/QuotaBar/EgressMonitor.swift" "$ROOT/QuotaBar/ProcessMonitor.swift" \
   "$ROOT/QuotaBar/SystemIOMonitor.swift" -o "$WORK/check"

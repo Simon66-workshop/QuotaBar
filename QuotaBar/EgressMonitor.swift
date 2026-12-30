@@ -25,7 +25,7 @@ struct EgressLocation: Equatable, Sendable {
         self.detail = detail?.isEmpty == false ? detail : nil
     }
 
-    private static func validIP(_ value: String?) -> String? {
+    static func validIP(_ value: String?) -> String? {
         guard let ip = value?.trimmingCharacters(in: .whitespacesAndNewlines),
               !ip.utf8.contains(0) else { return nil }
         var v4 = in_addr()

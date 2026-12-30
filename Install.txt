@@ -7,5 +7,5 @@ Then the menu bar shows connected services, Google quota (or GO —), disks, RAM
 G shared Grok / Cursor / Bot weekly pool · O Codex
 GO Google / Antigravity Gemini Models used % · D fullest internal disk · E0, E1, … external disks by total capacity, largest first · M RAM · CPU and GPU utilization
 The Disks panel shows each external number, volume name, and total capacity.
-Panel header shows v1.8.35. This release is build 47. See README for egress, live I/O, and menu bar settings.
+Panel header shows v1.8.36. This release is build 48. See README for the egress status log, live I/O, and menu bar settings.
 For the local CPU review, use the separate compile-only candidate.

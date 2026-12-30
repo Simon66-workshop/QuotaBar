@@ -1,4 +1,4 @@
-# QuotaBar 1.8.35
+# QuotaBar 1.8.36
 
 Mac menu bar extra for live usage. **G** is the shared weekly pool (X Subscription Super: Grok, Cursor, and Grok Bot). **GO** is Google Gemini model quota from the official Antigravity CLI. The bar also shows ChatGPT / Codex, local and external disks, RAM, CPU, and GPU.
 
@@ -29,7 +29,7 @@ Cursor and Grok Bot are not separate bar, tooltip, or panel items.
 - **Left-click** the bar → glass panel (details, connect, hide disks)
 - **Right-click** the bar → short native menu (refresh / copy / alerts / quit)
 
-The panel header shows **v1.8.35**. This release is build **47**.
+The panel header shows **v1.8.36**. This release is build **48**.
 
 Later launches: just double-click `Start QuotaBar.command` again.
 
@@ -48,6 +48,16 @@ If ChatGPT shows `—`, run `codex login` once in Terminal, then click Refresh.
 Plug in a USB / Thunderbolt disk and it appears in the panel; eject it and it disappears. Hide Time Machine or VM disks from the panel — they stay off the bar until you Show them again.
 
 The bar marks high utilization in orange or red (85%+ services, 90%+ disks / RAM, and sustained 90%+ CPU or GPU).
+
+## 1.8.36 (build 48) — Egress status log
+
+QuotaBar logs the first completed egress check after launch, then logs only changes to health, the observed IP, or the country code. A change to the expected IP is logged if it changes health.
+
+Logs are written to `/Volumes/2T扩展盘/Agent文件/QuotaBar日志/` as `egress-<sanitized-host>-YYYY-MM-DD.log`, using the local date. Regular egress log files last modified more than 30 days ago are removed. Writes are silently skipped if the volume is unmounted or the directory is unavailable.
+
+Click **日志** next to **刷新** to select today's file in Finder or open the log folder if today's file is absent.
+
+Run `bash QuotaBarTests/check-egress-log.sh` to verify logging against isolated test directories.
 
 ## 1.8.35 (build 47) — Egress, heavy processes, and live I/O
 

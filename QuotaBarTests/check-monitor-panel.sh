@@ -16,7 +16,7 @@ if [[ -n "${QUOTABAR_MODULE_CACHE:-}" ]]; then
   CACHE="$CACHE_RUN"
 fi
 SDK="${QUOTABAR_SDK:-$(xcrun --sdk macosx --show-sdk-path)}"
-TMPDIR="$WORK" swiftc -parse-as-library -D QUOTABAR_COMPONENT_CHECK -target arm64-apple-macos14.0 -sdk "$SDK" -module-cache-path "$CACHE" \
+TMPDIR=/tmp swiftc -parse-as-library -D QUOTABAR_COMPONENT_CHECK -target arm64-apple-macos14.0 -sdk "$SDK" -module-cache-path "$CACHE" \
   "$HERE/MonitorPanelCheck.swift" "$ROOT"/QuotaBar/*.swift -lsqlite3 -o "$WORK/check"
 "$WORK/check" "$WORK"
 
