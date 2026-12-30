@@ -50,6 +50,7 @@ final class UsageStore: ObservableObject {
     private var egressTimer: AnyCancellable?
     private var egressTask: Task<Void, Never>?
     private var lastEgressAlert: Date?
+    private let egressLog = EgressStatusLog()
     private var cpuMonitor = CpuMonitor()
     private var ioMonitor = SystemIOMonitor()
     private var processMonitor = ProcessMonitor()
@@ -413,6 +414,7 @@ final class UsageStore: ObservableObject {
             UserDefaults.standard.removeObject(forKey: EgressPreferences.expectedIPKey)
         }
         expectedIP = EgressPreferences.expectedIP(in: .standard, defaultIP: defaultExpectedIP)
+        egressLog.record(egress, expectedIP: expectedIP)
         notifyEgressIfNeeded()
     }
 
@@ -423,9 +425,20 @@ final class UsageStore: ObservableObject {
             let sample = await EgressMonitor.sample()
             guard let self, !Task.isCancelled else { return }
             self.egress = sample
+            self.egressLog.record(sample, expectedIP: self.expectedIP)
             self.egressBusy = false
             self.egressTask = nil
             self.notifyEgressIfNeeded()
+        }
+    }
+
+    func showEgressLog() async {
+        guard let target = await egressLog.finderTarget() else { return }
+        switch target {
+        case .file(let url):
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+        case .directory(let url):
+            _ = try? await NSWorkspace.shared.open(url, configuration: .init())
         }
     }
 

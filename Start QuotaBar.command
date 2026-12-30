@@ -40,9 +40,9 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleVersion</key>
-  <string>47</string>
+  <string>48</string>
   <key>CFBundleShortVersionString</key>
-  <string>1.8.35</string>
+  <string>1.8.36</string>
   <key>LSUIElement</key>
   <true/>
   <key>LSMinimumSystemVersion</key>
@@ -59,7 +59,7 @@ echo -n 'APPL????' > "$APP/Contents/PkgInfo"
 SHA="$(cat "$SRC"/*.swift | shasum -a 256 | awk '{print $1}')"
 OLD="$(cat "$STAMP" 2>/dev/null || true)"
 if [[ ! -f "$BIN" || ! -x "$BIN" || "$SHA" != "$OLD" ]]; then
-  osascript -e 'display notification "正在编译 QuotaBar 1.8.35…" with title "QuotaBar"'
+  osascript -e 'display notification "正在编译 QuotaBar 1.8.36…" with title "QuotaBar"'
   SDK="${QUOTABAR_SDK:-$(xcrun --sdk macosx --show-sdk-path)}"
   STAGING="$(mktemp -d "$(dirname "$BIN")/.quotabar-build.XXXXXXXX")"
   trap 'rm -rf -- "$STAGING"' EXIT
@@ -110,5 +110,5 @@ PY
 sleep 0.2
 open "$APP"
 
-osascript -e 'display notification "已出现在屏幕右上角 · G 为共享池 · Codex / GO / 磁盘" with title "QuotaBar 1.8.35"' || true
+osascript -e 'display notification "已出现在屏幕右上角 · G 为共享池 · Codex / GO / 磁盘" with title "QuotaBar 1.8.36"' || true
 exit 0
